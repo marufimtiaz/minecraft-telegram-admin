@@ -1,0 +1,14 @@
+[Unit]
+Description=Office Minecraft Telegram bot
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/srv/minecraft/bot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m mcbot serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

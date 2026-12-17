@@ -1,0 +1,8 @@
+[Unit]
+Description=Office Minecraft weekly backup and version check
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/minecraft/bot
+ExecStart=/usr/bin/python3 -m mcbot weekly
