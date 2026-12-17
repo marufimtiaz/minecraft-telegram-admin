@@ -185,7 +185,7 @@ class WeeklyTest(unittest.TestCase):
         self.assertEqual(ops.calls, [("backup",), ("prune", 30)])
         self.assertEqual(len(sent), 1)
         self.assertIn("26.5", sent[0].html)
-        self.assertIn("/update", sent[0].html)
+        self.assertIn("up:26.5", labels(sent[0]))
         self.assertEqual(self.run_weekly(FakeOps(), lambda cur: None), [])
 
     def test_weekly_backup_still_runs_when_version_check_fails(self):
@@ -269,7 +269,7 @@ class ButtonsTest(unittest.TestCase):
 
     def test_backups_list_has_one_button_per_backup(self):
         reply = handle("/backups", OWNER, state(), FakeOps(), now=0)
-        self.assertEqual(labels(reply), ["b:world-2026-12-20-0500.tar.gz", "b:world-2026-12-13-0500.tar.gz"])
+        self.assertEqual(labels(reply), ["b:world-2026-12-20-0500.tar.gz", "b:world-2026-12-13-0500.tar.gz", "home"])
 
     def test_backup_page_has_restore_delete_back(self):
         page = self.cb("b:world-2026-12-20-0500.tar.gz", FakeOps())
@@ -287,7 +287,7 @@ class ButtonsTest(unittest.TestCase):
 
     def test_worlds_list_has_one_button_per_world(self):
         reply = handle("/worlds", OWNER, state(), FakeOps(), now=0)
-        self.assertEqual(labels(reply), ["w:halloween", "w:world-2026-12-20-1100"])
+        self.assertEqual(labels(reply), ["w:halloween", "w:world-2026-12-20-1100", "home"])
         self.assertIn("2.4 MB", reply.html)
 
     def test_world_page_has_switch_delete_back(self):
@@ -340,13 +340,13 @@ class ButtonsTest(unittest.TestCase):
         self.assertEqual(data, ["rs:world-2026-12-20-0500.tar.gz", "bd:world-2026-12-20-0500.tar.gz",
                                 "rs:world-2026-12-13-0500.tar.gz", "bd:world-2026-12-13-0500.tar.gz"])
         self.assertRegex(reply.rich, r'<tg-time unix="\d+" format="r">\d+ days ago</tg-time>')
-        self.assertEqual(reply.rich_buttons, [])
+        self.assertEqual([b[1] for r in reply.rich_buttons for b in r], ["home"])
         worlds = handle("/worlds", OWNER, state(), FakeOps(), now=0)
         self.assertIn('data="ws:halloween"', worlds.rich)
         self.assertIn("<b>halloween</b>", worlds.rich)
         players = handle("/players", OWNER, state(), FakeOps(), now=0)
         self.assertIn('data="kick:Alice"', players.rich)
-        self.assertEqual([b[1] for r in players.rich_buttons for b in r], ["pl"])
+        self.assertEqual([b[1] for r in players.rich_buttons for b in r], ["pl", "home"])
 
     def test_back_buttons_return_to_lists(self):
         self.assertIn("w:halloween", labels(self.cb("wl", FakeOps())))
@@ -366,9 +366,10 @@ class ButtonsTest(unittest.TestCase):
         self.assertIn("rs!:world-2026-12-20-0500.tar.gz", labels(reply))
         self.assertEqual(ops.calls, [])
 
-    def test_cancel_button(self):
+    def test_cancel_button_returns_home(self):
         reply = self.cb("x", FakeOps())
         self.assertIn("Cancelled", reply.html)
+        self.assertIn("bl", labels(reply))
 
     def test_alert_restart_button(self):
         ops = FakeOps()
@@ -383,6 +384,100 @@ class ButtonsTest(unittest.TestCase):
             self.assertEqual((Path(d) / "notify").read_text(), "off")
             reply = handle("/notify", OWNER, st, FakeOps(), now=0)
             self.assertIn("off", reply.html)
+
+
+class FlowTest(unittest.TestCase):
+    """Every screen leads somewhere: home, lists, confirm, result, back."""
+
+    def cb(self, data, ops, st=None, now=1000, sent_at=1000):
+        return handle_callback(data, OWNER, st or state(), ops, now=now, sent_at=sent_at)
+
+    def test_start_is_a_home_screen(self):
+        home = handle("/start", OWNER, state(), FakeOps(), now=0)
+        for d in ("st", "pl", "bl", "wl", "lg:30"):
+            self.assertIn(d, labels(home))
+        self.assertEqual(labels(self.cb("home", FakeOps())), labels(home))
+
+    def test_home_offers_the_panel_when_there_is_one(self):
+        home = handle("/start", OWNER, state(panel_url="https://p"), FakeOps(), now=0)
+        self.assertIn({"web_app": {"url": "https://p"}}, labels(home))
+
+    def test_help_lists_commands_and_leads_home(self):
+        reply = handle("/help", OWNER, state(), FakeOps(), now=0)
+        self.assertIn("/backup", reply.html)
+        self.assertIn("home", labels(reply))
+
+    def test_lists_lead_home(self):
+        for cmd in ("/status", "/players", "/backups", "/worlds", "/logs"):
+            reply = handle(cmd, OWNER, state(), FakeOps(), now=0)
+            keys = reply.rich_buttons if reply.rich_buttons is not None else reply.buttons
+            self.assertIn("home", [b[1] for row in keys for b in row], cmd)
+
+    def test_restart_asks_first(self):
+        ops = FakeOps()
+        ask = handle("/restart", OWNER, state(), ops, now=0)
+        self.assertEqual(ops.calls, [])
+        self.assertIn("rt!", labels(ask))
+        done = self.cb("rt!", ops, now=1010, sent_at=1000)
+        self.assertIn(("restart",), ops.calls)
+        self.assertIn("lg:30", labels(done))
+        self.assertIn("expired", self.cb("rt!", FakeOps(), now=1100, sent_at=1000).html.lower())
+
+    def test_update_shows_the_target_then_updates(self):
+        ops = FakeOps()
+        ops.update = lambda target, env: ops.calls.append(("update", target)) or {
+            "ok": True, "outcome": "updated", "old": "26.4", "target": target,
+            "backup": Path("world-x.tar.gz"), "failed_world": None, "running": True,
+            "logs": None, "error": None}
+        st = state(find=lambda cur: "26.5")
+        ask = handle("/update", OWNER, st, ops, now=0)
+        self.assertEqual(ops.calls, [])
+        self.assertIn("26.5", ask.html)
+        self.assertIn("up!:26.5", labels(ask))
+        self.cb("up!:26.5", ops, st, now=1010, sent_at=1000)
+        self.assertIn(("update", "26.5"), ops.calls)
+
+    def test_update_target_is_checked(self):
+        ops = FakeOps()
+        self.cb("up!:26.5;rm -rf", ops)
+        self.assertEqual(ops.calls, [])
+
+    def test_weekly_button_opens_the_update_prompt(self):
+        self.assertIn("up!:26.5", labels(self.cb("up:26.5", FakeOps())))
+
+    def test_new_world_result_leads_to_worlds(self):
+        self.assertIn("wl", labels(self.cb("rw:ok", FakeOps())))
+
+    def test_cancel_returns_to_the_list(self):
+        self.assertEqual(labels(self.cb("rp:Bob", FakeOps()))[-1], "pl")
+
+    def test_expired_offers_a_way_back(self):
+        late = self.cb("bd!:world-2026-12-20-0500.tar.gz", FakeOps(), now=2000, sent_at=1000)
+        self.assertIn("bl", labels(late))
+
+    def test_results_lead_back(self):
+        self.assertIn("bl", labels(self.cb("rs!:world-2026-12-20-0500.tar.gz", FakeOps())))
+        self.assertIn("pl", labels(self.cb("rp!:Bob", FakeOps())))
+
+    def test_resetpass_without_a_name_opens_players(self):
+        reply = handle("/resetpass", OWNER, state(), FakeOps(), now=0)
+        self.assertIn("rp:Alice", labels(reply))
+
+    def test_logs_have_refresh_and_more(self):
+        reply = handle("/logs", OWNER, state(), FakeOps(), now=0)
+        for d in ("lg:30", "lg:100", "lg:300"):
+            self.assertIn(d, labels(reply))
+        self.assertIn("100", self.cb("lg:100", FakeOps()).html)
+
+    def test_notify_is_a_toggle(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            st = state(notify_file=Path(d) / "notify")
+            reply = handle("/notify", OWNER, st, FakeOps(), now=0)
+            self.assertIn("nt:off", labels(reply))
+            after = self.cb("nt:off", FakeOps(), st)
+            self.assertEqual((Path(d) / "notify").read_text(), "off")
+            self.assertIn("nt:on", labels(after))
 
 
 class MonitorOps(FakeOps):
@@ -550,18 +645,24 @@ class ProgressTest(unittest.TestCase):
             ops.on_step("Waiting for the world to load")
             return {"ok": True, "seconds": 9, "error": None, "logs": None}
         ops.restart = restart
+
+        def backup():
+            ops.on_step("Saving the world")
+            ops.on_step("Compressing the backup")
+            return Path("/srv/minecraft/backups/world-x.tar.gz")
+        ops.backup = backup
         return ops
 
     def test_slow_command_streams_steps_as_a_draft_then_sends_result(self):
         ops = self.stepping_ops()
         drafts, sent = [], []
-        process_update(upd(OWNER, "/restart", 100), state(), ops,
+        process_update(upd(OWNER, "/backup", 100), state(), ops,
                        send=lambda c, m: sent.append(m), save_offset=lambda o: None,
                        draft=lambda c, m: drafts.append(m.html))
-        self.assertTrue(any("Restarting the server" in d for d in drafts))
-        self.assertTrue(any("Waiting for the world to load" in d for d in drafts))
+        self.assertTrue(any("Saving the world" in d for d in drafts))
+        self.assertTrue(any("Compressing the backup" in d for d in drafts))
         self.assertEqual(len(sent), 1)           # only the result is kept in the chat
-        self.assertIn("restarted", sent[0].html)
+        self.assertIn("Backup saved", sent[0].html)
         self.assertIsNone(ops.on_step)           # hook removed afterwards
 
     def test_identical_progress_is_not_shown_twice(self):
@@ -579,10 +680,10 @@ class ProgressTest(unittest.TestCase):
 
         def broken(c, m):
             raise OSError("no drafts here")
-        process_update(upd(OWNER, "/restart", 100), state(), ops,
+        process_update(upd(OWNER, "/backup", 100), state(), ops,
                        send=lambda c, m: sent.append(m), save_offset=lambda o: None, draft=broken)
         self.assertEqual(len(sent), 2)
-        self.assertIn("Restarting", sent[0].html)
+        self.assertIn("Backing up", sent[0].html)
 
     def test_slow_button_edits_its_message_with_steps(self):
         ops = self.stepping_ops()

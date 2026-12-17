@@ -131,7 +131,7 @@ pre.logs { margin: 0; padding: 12px 14px; font: 12px/1.45 ui-monospace, "SF Mono
       <div class="actions">
         <button class="btn go" data-act="act:restart" data-ask="Restart the server? Players get disconnected for about a minute.">Restart</button>
         <button class="btn" data-act="/backup">Back up now</button>
-        <button class="btn" data-act="/update" data-ask="Update to the newest Minecraft every mod supports? The world is backed up first and rolled back if it fails.">Update Minecraft</button>
+        <button class="btn" id="update">Check for update</button>
         <button class="btn danger" data-act="rw:ok" data-ask="Start a new world? The current one is archived, not deleted, and you can switch back from Worlds.">New world</button>
       </div>
     </div>
@@ -307,6 +307,16 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== "tab-" + tab);
   refresh(true);
 }));
+$("update").addEventListener("click", async () => {
+  const b = $("update"); b.disabled = true; b.textContent = "Checking…";
+  try {
+    const u = await api("/api/update");
+    if (u.error) showJob({ title: "Update check", done: true, ok: false, result: "Couldn't reach Mojang or Modrinth: " + u.error });
+    else if (!u.target) showJob({ title: "Update check", done: true, ok: true, result: "Minecraft " + u.current + " is the newest version all your mods support." });
+    else act("up!:" + u.target, `Update Minecraft ${u.current} to ${u.target}? Every mod supports it. The world is backed up first, and it rolls back on its own if the server doesn't start.`);
+  } catch (e) { showJob({ title: "Update check", done: true, ok: false, result: e.message }); }
+  finally { b.disabled = false; b.textContent = "Check for update"; }
+});
 document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => act(b.dataset.act, b.dataset.ask)));
 document.querySelectorAll("[data-lines]").forEach(b => b.addEventListener("click", () => { logLines = +b.dataset.lines; loadLogs(); }));
 

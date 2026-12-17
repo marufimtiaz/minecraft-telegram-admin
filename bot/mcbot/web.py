@@ -17,7 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import format as fmt
-from .main import _version, handle, handle_callback
+from .main import VERSION_RE, _version, handle, handle_callback
+from .versions import UpgradeCheckError, find_upgrade
 from .ops import BACKUP_RE, NAME_RE, WORLD_RE
 from .telegram import visible
 
@@ -29,7 +30,7 @@ UNITS = {"B": 1e-9, "KiB": 2**10 / 2**30, "kB": 1e3 / 2**30, "MiB": 2**20 / 2**3
 ACTIONS = [
     (r"act:restart", "Restarting the server"),
     (r"/backup", "Backing up the world"),
-    (r"/update", "Updating Minecraft"),
+    (rf"up!:{VERSION_RE.pattern}", "Updating Minecraft"),
     (r"rw:ok", "Starting a new world"),
     (rf"rs!:{BACKUP_RE.pattern}", "Restoring a backup"),
     (rf"bd!:{BACKUP_RE.pattern}", "Deleting a backup"),
@@ -150,6 +151,13 @@ class Panel:
         if route == ("GET", "/api/logs"):
             n = min(int(query["n"]), 1000) if query.get("n", "").isdigit() else 200
             return 200, {"text": self.ops.logs(n)}
+        if route == ("GET", "/api/update"):
+            current = _version(self.state)
+            try:
+                target = self.state.get("find", find_upgrade)(current)
+                return 200, {"current": current, "target": target, "error": None}
+            except UpgradeCheckError as err:
+                return 200, {"current": current, "target": None, "error": str(err)}
         if route == ("GET", "/api/job"):
             return 200, self.job
         if route == ("POST", "/api/action"):

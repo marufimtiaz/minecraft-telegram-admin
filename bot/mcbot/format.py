@@ -107,6 +107,20 @@ def mb(path):
 
 # ---- general -----------------------------------------------------------------
 
+HOME = ("🏠 Home", "home", "primary")
+
+
+def home_msg(panel_url=None, note=None):
+    rows = [[("📊 Status", "st"), ("👥 Players", "pl")],
+            [("💾 Backups", "bl"), ("🌍 Worlds", "wl")],
+            [("📜 Logs", "lg:30"), ("❓ Commands", "hp")]]
+    if panel_url:
+        rows.append([("🧭 Open panel", {"web_app": {"url": panel_url}}, "primary")])
+    head = f"<i>{e(note)}</i>\n\n" if note else ""
+    return Msg(head + f"🎮 <b>Office Minecraft</b>\nServer {code(SERVER)}\n"
+               "<i>Pick a screen, or type a command.</i>", buttons=rows)
+
+
 def help_msg():
     return Msg(
         "🎮 <b>Office Minecraft</b>\n"
@@ -116,7 +130,7 @@ def help_msg():
         "/panel — the control panel: live charts, backups, worlds, logs\n"
         "/status — state, load and who's online\n"
         "/logs <i>[n]</i> — last n log lines (default 30)\n"
-        "/restart — restart the server\n"
+        "/restart — restart the server (asks first)\n"
         "/notify <i>on|off</i> — join/leave pings\n"
         "\n"
         "<b>Players</b>\n"
@@ -130,12 +144,13 @@ def help_msg():
         "/worlds — archived worlds; switch to or delete one\n"
         "\n"
         "<b>Version</b>\n"
-        "/update — move to the newest Minecraft all mods support\n"
+        "/update — check for a newer Minecraft; asks before updating\n"
         "\n"
         "<b>Game commands</b>\n"
         "Anything else starting with / goes to the server console:\n"
         f"{code('/time set day')}  {code('/weather clear')}\n"
-        f"{code('/tp Alice Bob')}  {code('/gamemode creative Alice')}"
+        f"{code('/tp Alice Bob')}  {code('/gamemode creative Alice')}",
+        buttons=[[HOME]],
     )
 
 
@@ -150,6 +165,7 @@ def working_title(cmd):
         "/update": "Checking for a new version…",
         "/confirm": "Archiving the world and starting a new one…",
         "/restore": "Restoring the backup and restarting…",
+        "/upgrade": "Updating Minecraft…",
         "/switch": "Switching worlds and restarting…",
     }.get(cmd, "Working on it…")
 
@@ -216,12 +232,17 @@ def status_msg(st, version, load=None):
                  ["World", f"{load['world_mb']:.1f} MB"],
                  ["Disk", f"{load['disk_free_gb']:.0f} GB free"]]
     rich = f"<h3>{head}</h3>" + table(["", ""], rows)
-    return Msg("\n".join(lines), buttons=[[blue("🔄 Refresh", "st"), blue("👥 Players", "pl")]],
+    return Msg("\n".join(lines), buttons=[[blue("🔄 Refresh", "st"), ("👥 Players", "pl")], [HOME]],
                rich=rich)
 
 
+LOG_SIZES = (30, 100, 300)
+
+
 def logs_msg(n, text):
-    return Msg(f"📜 <b>Last {n} log lines</b>", pre=text,
+    rows = [[blue("🔄 Refresh", f"lg:{n}"), HOME],
+            [(f"{k} lines", f"lg:{k}") for k in LOG_SIZES if k != n]]
+    return Msg(f"📜 <b>Last {n} log lines</b>", pre=text, buttons=rows,
                rich=f"<h3>📜 Last {n} log lines</h3>" + details(text, "Server log", open_=True))
 
 
@@ -231,13 +252,22 @@ def game_msg(command, output):
 
 # ---- actions -----------------------------------------------------------------
 
+AFTER_RESTART = [[("📊 Status", "st"), ("📜 Logs", "lg:30")]]
+
+
+def restart_prompt_msg():
+    return Msg("🔄 <b>Restart the server?</b>\nPlayers are disconnected for about a minute.\n"
+               "\n<i>Confirm within 60 s.</i>",
+               buttons=[[green("🔄 Yes, restart", "rt!"), ("Cancel", "x")]])
+
+
 def restart_msg(res):
     if res["ok"]:
-        return Msg(f"✅ <b>Server restarted</b>\nReady in {res['seconds']} s.")
+        return Msg(f"✅ <b>Server restarted</b>\nReady in {res['seconds']} s.", buttons=AFTER_RESTART)
     if res["error"]:
-        return Msg("❌ <b>Restart failed</b>", pre=res["error"])
+        return Msg("❌ <b>Restart failed</b>", pre=res["error"], buttons=AFTER_RESTART)
     return Msg("❌ <b>Server didn't finish starting within 5 minutes</b>\nLast log lines:",
-               pre=res["logs"] or "")
+               pre=res["logs"] or "", buttons=AFTER_RESTART)
 
 
 def backup_msg(path, count):
@@ -267,7 +297,8 @@ def reset_done_msg(archived):
     return Msg(
         "🌱 <b>New world generating</b>\n"
         f"Old world archived as {code(archived.name)}\n"
-        "<i>Players can join again in a few seconds.</i>"
+        "<i>Players can join again in a few seconds. Switch back any time from Worlds.</i>",
+        buttons=[[blue("🌍 Worlds", "wl"), ("📊 Status", "st")]],
     )
 
 
@@ -280,12 +311,27 @@ def up_to_date_msg(version):
     )
 
 
+def update_prompt_msg(current, target):
+    return Msg(
+        f"🆕 <b>Minecraft {e(target)} is available</b>\n"
+        f"You're on {code(current)}, and every mod supports {e(target)}.\n"
+        "A backup is taken first. If the server doesn't start, it rolls back on its own.\n"
+        "\n<i>Confirm within 60 s.</i>",
+        buttons=[[green(f"⬆️ Update to {target}", f"up!:{target}"), ("Cancel", "x")]],
+    )
+
+
 def check_failed_msg(err):
     return Msg("⚠️ <b>Couldn't check for updates</b>\nMojang or Modrinth didn't answer.",
                pre=str(err))
 
 
 def update_msg(res):
+    msg = _update_msg(res)
+    return msg._replace(buttons=AFTER_RESTART)
+
+
+def _update_msg(res):
     old, new = res["old"], res["target"]
     b = code(res["backup"].name) if res["backup"] else None
     outcome = res["outcome"]
@@ -330,8 +376,8 @@ def weekly_upgrade_msg(current, target):
         f"🆕 <b>Minecraft {e(target)} is ready</b>\n"
         f"All your mods support it. You're on {code(current)}.\n"
         "\n"
-        "Send /update to upgrade. A backup is taken first, and it rolls back on its own "
-        "if the server doesn't start."
+        "A backup is taken first, and it rolls back on its own if the server doesn't start.",
+        buttons=[[green(f"⬆️ Update to {target}", f"up:{target}")]],
     )
 
 
@@ -347,8 +393,10 @@ def cancelled_msg():
     return Msg("✖️ <i>Cancelled.</i>")
 
 
-def expired_msg():
-    return Msg("⌛ <b>Expired</b>\nThat confirmation is older than a minute. Start again.")
+def expired_msg(back="home"):
+    label = {"bl": "💾 Backups", "wl": "🌍 Worlds", "pl": "👥 Players"}.get(back, "🏠 Home")
+    return Msg("⌛ <b>Expired</b>\nThat confirmation is older than a minute. Start again.",
+               buttons=[[blue(label, back)]])
 
 
 # ---- players -----------------------------------------------------------------
@@ -357,9 +405,9 @@ def players_msg(p):
     if p is None:
         return Msg("⚠️ <b>Couldn't get the player list</b>\nIs the server running? Try /status.")
     if not p["names"]:
-        return Msg(f"👥 <b>Nobody online</b> (0/{p['max']})", buttons=[[blue("🔄 Refresh", "pl")]])
+        return Msg(f"👥 <b>Nobody online</b> (0/{p['max']})", buttons=[[blue("🔄 Refresh", "pl"), HOME]])
     rows = [[red(f"👢 Kick {n}", f"kick:{n}"), (f"🔑 Reset {n}'s password", f"rp:{n}")] for n in p["names"]]
-    rows.append([blue("🔄 Refresh", "pl")])
+    rows.append([blue("🔄 Refresh", "pl"), HOME])
     names = "\n".join(f"• {e(n)}" for n in p["names"])
     rich = (f"<h3>👥 {p['online']}/{p['max']} online</h3>" + table(
         ["Player", ""],
@@ -378,13 +426,14 @@ def resetpass_prompt_msg(name):
         f"🔑 <b>Reset {e(name)}'s password?</b>\n"
         "Their registration is removed and they're kicked if online. "
         "Next time they join they <code>/register</code> a new password.",
-        buttons=[[red("🔑 Yes, reset", f"rp!:{name}"), ("Cancel", "x")]],
+        buttons=[[red("🔑 Yes, reset", f"rp!:{name}"), ("Cancel", "pl")]],
     )
 
 
 def resetpass_done_msg(name):
     return Msg(f"🔑 <b>{e(name)}'s password was reset</b>\n"
-               "Tell them to rejoin and <code>/register</code> a new one.")
+               "Tell them to rejoin and <code>/register</code> a new one.",
+               buttons=[[blue("👥 Players", "pl")]])
 
 
 # ---- backups / restore -------------------------------------------------------
@@ -424,9 +473,9 @@ def taken(path):
 
 def backups_msg(paths):
     if not paths:
-        return Msg("💾 <b>No backups yet</b>\nSend /backup to make one.")
+        return Msg("💾 <b>No backups yet</b>\nSend /backup to make one.", buttons=[[HOME]])
     newest = sorted(paths, key=lambda p: p.name, reverse=True)[:8]
-    rows = [[(f"💾 {backup_label(p.name)} · {mb(p)}", f"b:{p.name}")] for p in newest]
+    rows = [[(f"💾 {backup_label(p.name)} · {mb(p)}", f"b:{p.name}")] for p in newest] + [[HOME]]
     more = f"\n<i>Showing the newest 8 of {len(paths)}.</i>" if len(paths) > 8 else ""
     title = f"💾 {len(paths)} backup{'s' if len(paths) != 1 else ''}"
     newest10 = sorted(paths, key=lambda p: p.name, reverse=True)[:10]
@@ -437,7 +486,7 @@ def backups_msg(paths):
     if len(paths) > 10:
         rich += f"<p><i>Showing the newest 10 of {len(paths)}.</i></p>"
     return Msg(f"<b>{title}</b>\nTap one to restore or delete it." + more, buttons=rows,
-               rich=rich, rich_buttons=[])
+               rich=rich, rich_buttons=[[HOME]])
 
 
 def backup_page_msg(path):
@@ -475,7 +524,8 @@ def restore_done_msg(res):
     return Msg(
         f"↩️ <b>Restored the backup from {backup_time(res['backup'].name)}</b>\n"
         f"The server restarted {running}.\n"
-        f"Previous world archived as {code(res['archived'].name)}."
+        f"Previous world archived as {code(res['archived'].name)}.",
+        buttons=[[blue("💾 Backups", "bl"), ("📊 Status", "st")]],
     )
 
 
@@ -500,8 +550,10 @@ def events_msg(events):
 
 
 def notify_msg(on):
+    toggle = ("🔕 Turn off", "nt:off") if on else ("🔔 Turn on", "nt:on")
     return Msg(f"🔔 Join/leave pings are <b>{'on' if on else 'off'}</b>.\n"
-               f"<i>Send /notify {'off' if on else 'on'} to change.</i>")
+               "<i>They go to the 👋 Joins &amp; leaves topic.</i>",
+               buttons=[[toggle, HOME]])
 
 
 # ---- archived worlds ----------------------------------------------------------
@@ -519,9 +571,10 @@ def world_label(name):
 def worlds_msg(live_mb, worlds):
     head = f"🌍 <b>Worlds</b>\nLive world: {live_mb:.1f} MB"
     if not worlds:
-        return Msg(head + "\n\n<i>No archived worlds yet. /resetworld archives the live one.</i>")
+        return Msg(head + "\n\n<i>No archived worlds yet. /resetworld archives the live one.</i>",
+                   buttons=[[HOME]])
     shown = worlds[:8]
-    rows = [[(f"📦 {world_label(w['name'])} · {w['size_mb']:.0f} MB", f"w:{w['name']}")] for w in shown]
+    rows = [[(f"📦 {world_label(w['name'])} · {w['size_mb']:.0f} MB", f"w:{w['name']}")] for w in shown] + [[HOME]]
     more = f"\n<i>Showing the newest 8 of {len(worlds)}.</i>" if len(worlds) > 8 else ""
     rich = (f"<h3>🌍 Worlds</h3><p>Live world: <b>{live_mb:.1f} MB</b></p>" + table(
         ["Archived world", "Size", ""],
@@ -531,7 +584,7 @@ def worlds_msg(live_mb, worlds):
     if len(worlds) > 10:
         rich += f"<p><i>Showing the newest 10 of {len(worlds)}.</i></p>"
     return Msg(head + f"\n\n{len(worlds)} archived. Tap one to switch to it or delete it." + more,
-               buttons=rows, rich=rich, rich_buttons=[])
+               buttons=rows, rich=rich, rich_buttons=[[HOME]])
 
 
 def world_cell(w):

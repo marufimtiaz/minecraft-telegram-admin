@@ -77,6 +77,17 @@ class PanelTest(unittest.TestCase):
         self.assertTrue(job["done"])
         self.assertIn("Restored", job["result"])
 
+    def test_update_check_then_confirmed_update(self):
+        self.panel.state["find"] = lambda cur: "26.5"
+        code, body = self.call("GET", "/api/update")
+        self.assertEqual(body, {"current": "26.4", "target": "26.5", "error": None})
+        self.ops.update = lambda target, env: self.ops.calls.append(("update", target)) or {
+            "ok": True, "outcome": "updated", "old": "26.4", "target": target, "backup": None,
+            "failed_world": None, "running": True, "logs": None, "error": None}
+        self.assertEqual(self.call("POST", "/api/action", {"data": "up!:26.5"})[0], 200)
+        self.assertIn(("update", "26.5"), self.ops.calls)
+        self.assertEqual(self.call("POST", "/api/action", {"data": "/update"})[0], 400)
+
     def test_only_known_actions_are_allowed(self):
         self.assertEqual(self.call("POST", "/api/action", {"data": "say hi"})[0], 400)
         self.assertEqual(self.call("POST", "/api/action", {"data": "rs!:../../etc"})[0], 400)

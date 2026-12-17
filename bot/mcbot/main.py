@@ -3,6 +3,7 @@
 import functools
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -15,8 +16,12 @@ from .telegram import Telegram
 from .versions import UpgradeCheckError, find_upgrade, read_version
 
 CONFIRM_WINDOW = 60
-SLOW = {"/restart", "/update", "/confirm", "/backup"}
-SLOW_BUTTONS = {"rw:ok": "/confirm", "rs!": "/restore", "ws!": "/switch", "act:restart": "/restart"}
+SLOW = {"/update", "/confirm", "/backup"}
+SLOW_BUTTONS = {"rw:ok": "/confirm", "rs!": "/restore", "ws!": "/switch", "act:restart": "/restart",
+                "rt!": "/restart", "up!": "/upgrade"}
+VERSION_RE = re.compile(r"[0-9][0-9A-Za-z.\-]{0,31}")
+# where Cancel / Expired lead back to, by confirm action
+BACK = {"rs!": "bl", "bd!": "bl", "ws!": "wl", "wd!": "wl", "rp!": "pl"}
 MONITOR_INTERVAL = 30   # seconds between checks
 DOWN_AFTER = 3          # consecutive bad checks before alerting (~90 s)
 
@@ -35,7 +40,9 @@ def notify_enabled(st):
 # ---- typed commands --------------------------------------------------------------
 
 def _command(ops, cmd, args, st, now):
-    if cmd in ("/help", "/start"):
+    if cmd == "/start":
+        return fmt.home_msg(st.get("panel_url"))
+    if cmd == "/help":
         return fmt.help_msg()
     if cmd == "/status":
         return fmt.status_msg(ops.status(), _version(st), ops.load())
@@ -44,7 +51,7 @@ def _command(ops, cmd, args, st, now):
     if cmd == "/panel":
         return fmt.panel_msg(st.get("panel_url"))
     if cmd == "/restart":
-        return fmt.restart_msg(ops.restart())
+        return fmt.restart_prompt_msg()
     if cmd == "/backup":
         path = ops.backup()
         return fmt.backup_msg(path, len(ops.backups()))
@@ -59,7 +66,7 @@ def _command(ops, cmd, args, st, now):
         return fmt.worlds_msg(ops.live_world_mb(), ops.worlds())
     if cmd == "/resetpass":
         if not args.strip():
-            return fmt.Msg("Usage: <code>/resetpass PlayerName</code>")
+            return fmt.players_msg(ops.players())
         return fmt.resetpass_prompt_msg(args.strip())
     if cmd == "/notify":
         choice = args.strip().lower()
@@ -67,7 +74,7 @@ def _command(ops, cmd, args, st, now):
             st["notify_file"].write_text(choice)
         return fmt.notify_msg(notify_enabled(st))
     if cmd == "/logs":
-        n = min(int(args), 500) if args.strip().isdigit() else 30
+        n = min(int(args), 1000) if args.strip().isdigit() else 30
         return fmt.logs_msg(n, ops.logs(n))
     if cmd == "/resetworld":
         st["reset_at"] = now
@@ -85,7 +92,7 @@ def _command(ops, cmd, args, st, now):
             return fmt.check_failed_msg(err)
         if target is None:
             return fmt.up_to_date_msg(current)
-        return fmt.update_msg(ops.update(target, st["env"]))
+        return fmt.update_prompt_msg(current, target)
     command = f"{cmd[1:]} {args}".strip()
     return fmt.game_msg(command, ops.rcon(command))
 
@@ -128,11 +135,27 @@ def handle(text, user_id, state, ops, now):
 
 def _callback(data, st, ops, now, sent_at):
     action, _, arg = data.partition(":")
-    confirmed = action in ("rw", "rs!", "rp!", "ws!", "wd!", "bd!")
+    confirmed = action in ("rw", "rs!", "rp!", "ws!", "wd!", "bd!", "rt!", "up!")
     if confirmed and now - sent_at > CONFIRM_WINDOW:
-        return fmt.expired_msg()
-    if data == "x":
-        return fmt.cancelled_msg()
+        return fmt.expired_msg(BACK.get(action, "home"))
+    if data in ("x", "home"):
+        return fmt.home_msg(st.get("panel_url"), "Cancelled." if data == "x" else None)
+    if data == "hp":
+        return fmt.help_msg()
+    if action == "lg":
+        n = int(arg) if arg in {str(k) for k in fmt.LOG_SIZES} else 30
+        return fmt.logs_msg(n, ops.logs(n))
+    if action == "nt" and arg in ("on", "off"):
+        st["notify_file"].write_text(arg)
+        return fmt.notify_msg(notify_enabled(st))
+    if data == "rt!":
+        return fmt.restart_msg(ops.restart())
+    if action in ("up", "up!"):
+        if not VERSION_RE.fullmatch(arg):
+            return fmt.Msg("⚠️ That isn't a Minecraft version.")
+        if action == "up":
+            return fmt.update_prompt_msg(_version(st), arg)
+        return fmt.update_msg(ops.update(arg, st["env"]))
     if data == "st":
         return fmt.status_msg(ops.status(), _version(st), ops.load())
     if data == "pl":
