@@ -57,6 +57,7 @@ class Ops:
         self.now = now
         self.sleep = sleep
         self.wait_for_lock = wait_for_lock
+        self.on_step = None  # callable(text): told what a long action is doing now
         self._lock_depth = 0
         self._lock_file = None
 
@@ -65,7 +66,18 @@ class Ops:
         return self.root / "data" / "world"
 
     def compose(self, *args):
+        step = {"stop": "Stopping the server", "up": "Starting the server",
+                "restart": "Restarting the server"}.get(args[0] if args else "")
+        if step:
+            self._step(step)
         return self.run(["docker", "compose", "--project-directory", str(self.root), *args])
+
+    def _step(self, text):
+        if self.on_step:
+            try:
+                self.on_step(text)
+            except Exception:  # progress display must never break the action
+                pass
 
     def _stamp(self):
         return self.now().strftime("%Y-%m-%d-%H%M")
@@ -114,6 +126,7 @@ class Ops:
 
     def _extract(self, backup):
         """Unpack a backup tarball into data/world (which must not exist)."""
+        self._step("Unpacking the backup")
         restore = self.world.with_name("world.restore")
         shutil.rmtree(restore, ignore_errors=True)
         restore.mkdir()
@@ -172,6 +185,7 @@ class Ops:
         return out
 
     def wait_ready(self, since, timeout=300, interval=5):
+        self._step("Waiting for the world to load")
         deadline = time.monotonic() + timeout
         while True:
             _, out = self.compose("logs", "--since", since, "mc")
@@ -197,8 +211,10 @@ class Ops:
     def backup(self):
         """Archive data/world into backups/; pauses autosave while copying."""
         with self.exclusive():
+            self._step("Saving the world")
             self._rcon_quiet("save-off")
             self._rcon_quiet("save-all flush", timeout=FLUSH_TIMEOUT)
+            self._step("Compressing the backup")
             path = self.root / "backups" / f"world-{self._stamp()}.tar.gz"
             part = path.with_name(path.name + ".part")
             try:

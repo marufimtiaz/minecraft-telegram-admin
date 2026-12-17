@@ -1,6 +1,7 @@
 """Telegram command dispatch, button presses, the background monitor and the weekly job."""
 
 import functools
+import json
 import os
 import sys
 import threading
@@ -189,7 +190,7 @@ def handle_callback(data, user_id, state, ops, now, sent_at):
 
 # ---- background monitor -----------------------------------------------------------
 
-def monitor_tick(ops, mon, notify, now, events_on):
+def monitor_tick(ops, mon, notify, now, events_on, notify_events=None):
     """One check: alert after DOWN_AFTER bad checks, say when it's back,
     and (if enabled) ping joins/leaves. Planned operations are never alerts."""
     since = mon.get("since", now)
@@ -212,14 +213,14 @@ def monitor_tick(ops, mon, notify, now, events_on):
     if events_on:
         events = ops.player_events(since)
         if events:
-            notify(fmt.events_msg(events))
+            (notify_events or notify)(fmt.events_msg(events))
 
 
-def _monitor_loop(ops, state, notify):
+def _monitor_loop(ops, state, notify, notify_events):
     mon = {}
     while True:
         try:
-            monitor_tick(ops, mon, notify, time.time(), notify_enabled(state))
+            monitor_tick(ops, mon, notify, time.time(), notify_enabled(state), notify_events)
         except Exception as exc:
             print(f"monitor: {exc}", file=sys.stderr, flush=True)
         time.sleep(MONITOR_INTERVAL)
@@ -256,7 +257,92 @@ def _setup(wait_for_lock=False):
     return root, ops, tg, owner
 
 
-def process_update(upd, state, ops, send, save_offset, edit=None, answer=None):
+class Progress:
+    """Live "what's happening now" display for a slow action.
+
+    `show(msg)` is called on every step and every `interval` seconds (so the
+    elapsed time ticks and a 30-second draft never lapses). If the very first
+    show fails, `fallback()` runs once and the display stays quiet after that.
+    """
+
+    def __init__(self, show, title, fallback=None, interval=4, clock=time.monotonic):
+        self.show, self.title, self.fallback = show, title, fallback
+        self.interval, self.clock = interval, clock
+        self.step_text = None
+        self.started = clock()
+        self.dead = False
+        self._last = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+
+    def step(self, text):
+        self.step_text = text
+        self.refresh()
+
+    def refresh(self):
+        with self._lock:
+            if self.dead:
+                return
+            msg = fmt.progress_msg(self.title, self.step_text, self.clock() - self.started)
+            if msg == self._last:  # Telegram rejects an edit that changes nothing
+                return
+            self._last = msg
+            try:
+                self.show(msg)
+            except Exception:
+                self.dead = True
+                if self.fallback:
+                    self.fallback()
+
+    def _tick(self):
+        while not self._stop.wait(self.interval):
+            self.refresh()
+
+    def __enter__(self):
+        self.refresh()
+        threading.Thread(target=self._tick, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        with self._lock:
+            self.dead = True
+
+
+def _with_progress(ops, progress, work):
+    with progress:
+        ops.on_step = progress.step
+        try:
+            return work()
+        finally:
+            ops.on_step = None
+
+
+TOPICS = {"alerts": ("🚨 Alerts", 16478047), "events": ("👋 Joins & leaves", 9367192)}
+
+
+def ensure_topics(create, path):
+    """Topic ids for alerts and join/leave pings, created on first run and kept
+    in `path`. Returns what exists; {} if topics are unavailable."""
+    try:
+        topics = json.loads(path.read_text())
+    except (OSError, ValueError):
+        topics = {}
+    for key, (name, color) in TOPICS.items():
+        if key not in topics:
+            try:
+                topics[key] = create(name, color)
+            except Exception as exc:
+                print(f"topics: couldn't create {name}: {exc}", file=sys.stderr, flush=True)
+                break
+    try:
+        path.write_text(json.dumps(topics))
+    except OSError:
+        pass
+    return topics
+
+
+def process_update(upd, state, ops, send, save_offset, edit=None, answer=None, draft=None):
     """Handle one Telegram update. The offset is saved first, so a crash
     mid-command never replays it; timing uses the message's send time."""
     save_offset(upd["update_id"] + 1)
@@ -269,10 +355,14 @@ def process_update(upd, state, ops, send, save_offset, edit=None, answer=None):
         slow = SLOW_BUTTONS.get(data) or SLOW_BUTTONS.get(data.partition(":")[0])
         if answer:
             answer(cq["id"])
+        def run():
+            return handle_callback(data, cq["from"]["id"], state, ops, time.time(),
+                                   msg.get("date", time.time()))
         if slow and edit:
-            edit(chat, mid, fmt.working_msg(slow))
-        reply = handle_callback(data, cq["from"]["id"], state, ops, time.time(),
-                                msg.get("date", time.time()))
+            reply = _with_progress(ops, Progress(lambda m: edit(chat, mid, m),
+                                                 fmt.working_title(slow), interval=5), run)
+        else:
+            reply = run()
         if reply is not None:
             (edit(chat, mid, reply) if edit else send(chat, reply))
         return
@@ -282,10 +372,23 @@ def process_update(upd, state, ops, send, save_offset, edit=None, answer=None):
         return
     chat = (msg.get("chat") or {}).get("id")
     text = msg.get("text", "")
+    thread = msg.get("message_thread_id")
+    if thread:  # answer in the topic the command was typed in
+        send = functools.partial(send, thread=thread)
+        draft = draft and functools.partial(draft, thread=thread)
     parsed = parse_command(text, state.get("bot_username")) if text.startswith("/") else None
+    def run():
+        return handle(text, uid, state, ops, msg.get("date", time.time()))
     if parsed and parsed[0] in SLOW:
-        send(chat, fmt.working_msg(parsed[0]))
-    reply = handle(text, uid, state, ops, msg.get("date", time.time()))
+        if draft:
+            fallback = functools.partial(send, chat, fmt.working_msg(parsed[0]))
+            reply = _with_progress(ops, Progress(lambda m: draft(chat, m),
+                                                 fmt.working_title(parsed[0]), fallback), run)
+        else:
+            send(chat, fmt.working_msg(parsed[0]))
+            reply = run()
+    else:
+        reply = run()
     if reply is not None:
         send(chat, reply)
 
@@ -298,7 +401,12 @@ def serve():
         tg.set_commands(fmt.MENU)
     except Exception as exc:
         print(f"startup: couldn't reach Telegram: {exc}", file=sys.stderr, flush=True)
-    threading.Thread(target=_monitor_loop, args=(ops, state, lambda m: tg.send(owner, m)),
+    topics = ensure_topics(lambda name, color: tg.create_topic(owner, name, color),
+                           root / "bot" / "topics.json")
+    threading.Thread(target=_monitor_loop,
+                     args=(ops, state,
+                           lambda m: tg.send(owner, m, thread=topics.get("alerts")),
+                           lambda m: tg.send(owner, m, thread=topics.get("events"))),
                      daemon=True).start()
     offset_file = root / "bot" / "offset"
     try:
@@ -314,14 +422,17 @@ def serve():
     while True:
         for upd in tg.get_updates(offset):
             try:
-                process_update(upd, state, ops, tg.send, save_offset, tg.edit, tg.answer)
+                process_update(upd, state, ops, tg.send, save_offset, tg.edit, tg.answer, tg.draft)
             except Exception as exc:
                 print(f"error handling update: {exc}", file=sys.stderr, flush=True)
 
 
 def run_weekly():
     root, ops, tg, owner = _setup(wait_for_lock=True)
-    weekly(ops, read_version(root / ".env"), lambda msg: tg.send(owner, msg))
+    topics = ensure_topics(lambda name, color: tg.create_topic(owner, name, color),
+                           root / "bot" / "topics.json")
+    weekly(ops, read_version(root / ".env"),
+           lambda msg: tg.send(owner, msg, thread=topics.get("alerts")))
 
 
 def main(argv=None):

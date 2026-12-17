@@ -207,7 +207,11 @@ class WeeklyTest(unittest.TestCase):
 
 
 def labels(msg):
-    return [d for row in (msg.buttons or []) for _, d in row]
+    return [b[1] for row in (msg.buttons or []) for b in row]
+
+
+def styles(msg):
+    return {b[1]: (b[2] if len(b) > 2 else None) for row in (msg.buttons or []) for b in row}
 
 
 class ButtonsTest(unittest.TestCase):
@@ -308,6 +312,33 @@ class ButtonsTest(unittest.TestCase):
         self.assertEqual(ops.calls, [])
         self.cb("wd!:halloween", ops, now=1010, sent_at=1000)
         self.assertIn(("delete_world", "halloween"), ops.calls)
+
+    def test_buttons_are_colored_by_what_they_do(self):
+        page = self.cb("w:halloween", FakeOps())
+        self.assertEqual(styles(page), {"ws:halloween": "success", "wd:halloween": "danger", "wl": "primary"})
+        ask = self.cb("wd:halloween", FakeOps())
+        self.assertEqual(styles(ask)["wd!:halloween"], "danger")
+        self.assertIsNone(styles(ask)["wl"])  # cancel stays plain
+        self.assertEqual(styles(handle("/resetworld", OWNER, state(), FakeOps(), now=0))["rw:ok"], "danger")
+
+    def test_times_show_in_the_readers_own_timezone(self):
+        page = self.cb("w:halloween", FakeOps())
+        self.assertRegex(page.html, r'<tg-time unix="\d+" format="[a-zA-Z]+">[^<]+</tg-time>')
+
+    def test_rich_lists_put_actions_in_each_row(self):
+        import re
+        reply = handle("/backups", OWNER, state(), FakeOps(), now=0)
+        data = re.findall(r'data="([^"]+)"', reply.rich)
+        self.assertEqual(data, ["rs:world-2026-12-20-0500.tar.gz", "bd:world-2026-12-20-0500.tar.gz",
+                                "rs:world-2026-12-13-0500.tar.gz", "bd:world-2026-12-13-0500.tar.gz"])
+        self.assertIn("<tg-time", reply.rich)
+        self.assertEqual(reply.rich_buttons, [])
+        worlds = handle("/worlds", OWNER, state(), FakeOps(), now=0)
+        self.assertIn('data="ws:halloween"', worlds.rich)
+        self.assertIn("<b>halloween</b>", worlds.rich)
+        players = handle("/players", OWNER, state(), FakeOps(), now=0)
+        self.assertIn('data="kick:Alice"', players.rich)
+        self.assertEqual([b[1] for r in players.rich_buttons for b in r], ["pl"])
 
     def test_back_buttons_return_to_lists(self):
         self.assertIn("w:halloween", labels(self.cb("wl", FakeOps())))
@@ -447,6 +478,104 @@ class ProcessUpdateTest(unittest.TestCase):
         ops = FakeOps()
         self.run_updates(ops, [upd(OWNER, "/resetworld", 1000, 1), upd(OWNER, "/confirm", 1030, 2)])
         self.assertIn(("reset_world",), ops.calls)
+
+
+class TopicsTest(unittest.TestCase):
+    def test_join_pings_can_go_to_their_own_topic(self):
+        alerts, events = [], []
+        ops = MonitorOps([("running", "healthy")], events=[("joined", "Alice")])
+        monitor_tick(ops, {}, alerts.append, now=1000, events_on=True, notify_events=events.append)
+        self.assertEqual(alerts, [])
+        self.assertIn("Alice", events[0].html)
+
+    def test_reply_goes_to_the_topic_the_command_came_from(self):
+        sent = []
+        u = upd(OWNER, "/status", 100)
+        u["message"]["message_thread_id"] = 77
+        process_update(u, state(), FakeOps(), send=lambda c, m, **kw: sent.append(kw),
+                       save_offset=lambda o: None)
+        self.assertEqual(sent, [{"thread": 77}])
+
+    def test_topics_are_created_once_and_remembered(self):
+        import tempfile
+        from mcbot.main import ensure_topics
+        made = []
+
+        def create(name, color):
+            made.append(name)
+            return 100 + len(made)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "topics.json"
+            first = ensure_topics(create, f)
+            again = ensure_topics(create, f)
+        self.assertEqual(first, again)
+        self.assertEqual(set(first), {"alerts", "events"})
+        self.assertEqual(len(made), 2)
+
+    def test_no_topics_when_telegram_refuses(self):
+        import tempfile
+        from mcbot.main import ensure_topics
+
+        def create(name, color):
+            raise OSError("topics are off")
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(ensure_topics(create, Path(d) / "topics.json"), {})
+
+
+class ProgressTest(unittest.TestCase):
+    def stepping_ops(self):
+        ops = FakeOps()
+        ops.on_step = None
+
+        def restart():
+            ops.on_step("Restarting the server")
+            ops.on_step("Waiting for the world to load")
+            return {"ok": True, "seconds": 9, "error": None, "logs": None}
+        ops.restart = restart
+        return ops
+
+    def test_slow_command_streams_steps_as_a_draft_then_sends_result(self):
+        ops = self.stepping_ops()
+        drafts, sent = [], []
+        process_update(upd(OWNER, "/restart", 100), state(), ops,
+                       send=lambda c, m: sent.append(m), save_offset=lambda o: None,
+                       draft=lambda c, m: drafts.append(m.html))
+        self.assertTrue(any("Restarting the server" in d for d in drafts))
+        self.assertTrue(any("Waiting for the world to load" in d for d in drafts))
+        self.assertEqual(len(sent), 1)           # only the result is kept in the chat
+        self.assertIn("restarted", sent[0].html)
+        self.assertIsNone(ops.on_step)           # hook removed afterwards
+
+    def test_identical_progress_is_not_shown_twice(self):
+        from mcbot.main import Progress
+        shown = []
+        p = Progress(shown.append, "Restarting", clock=lambda: 0)
+        p.step("Stopping")
+        p.refresh()
+        p.step("Stopping")
+        self.assertEqual(len(shown), 1)
+
+    def test_draft_failure_falls_back_to_a_working_message(self):
+        ops = self.stepping_ops()
+        sent = []
+
+        def broken(c, m):
+            raise OSError("no drafts here")
+        process_update(upd(OWNER, "/restart", 100), state(), ops,
+                       send=lambda c, m: sent.append(m), save_offset=lambda o: None, draft=broken)
+        self.assertEqual(len(sent), 2)
+        self.assertIn("Restarting", sent[0].html)
+
+    def test_slow_button_edits_its_message_with_steps(self):
+        ops = self.stepping_ops()
+        edits = []
+        cq = {"update_id": 1, "callback_query": {
+            "id": "q", "from": {"id": OWNER}, "data": "act:restart",
+            "message": {"chat": {"id": OWNER}, "message_id": 5, "date": 100}}}
+        process_update(cq, state(), ops, send=lambda c, m: None, save_offset=lambda o: None,
+                       edit=lambda c, mid, m: edits.append(m.html), answer=lambda i: None)
+        self.assertTrue(any("Waiting for the world to load" in h for h in edits))
+        self.assertIn("restarted", edits[-1])
 
 
 if __name__ == "__main__":

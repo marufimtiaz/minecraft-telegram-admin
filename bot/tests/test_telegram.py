@@ -1,7 +1,7 @@
 import unittest
 import urllib.error
 
-from mcbot.telegram import Msg, Telegram, render, split_message, utf16_len, visible
+from mcbot.telegram import Msg, Telegram, keyboard, render, split_message, utf16_len, visible
 
 
 class SplitTest(unittest.TestCase):
@@ -56,14 +56,20 @@ class RenderTest(unittest.TestCase):
 
 
 class FakeTelegram(Telegram):
-    def __init__(self, fail_texts=(), bad_html=()):
+    def __init__(self, fail_texts=(), bad_html=(), no_rich=False, bad_thread=None):
         super().__init__("token")
+        self.bad_thread = bad_thread
+        self.no_rich = no_rich
         self.sent = []
         self.calls = []
         self.fail_texts = fail_texts
         self.bad_html = bad_html
 
     def _call(self, method, params, timeout):
+        if "rich_message" in params and self.no_rich:
+            raise urllib.error.HTTPError("u", 400, "Bad Request: rich messages unsupported", None, None)
+        if self.bad_thread and params.get("message_thread_id") == self.bad_thread:
+            raise urllib.error.HTTPError("u", 400, "Bad Request: message thread not found", None, None)
         text = params.get("text", "")
         if any(f in text for f in self.fail_texts):
             raise OSError("network down")
@@ -76,7 +82,7 @@ class FakeTelegram(Telegram):
 
 class SendTest(unittest.TestCase):
     def test_failed_part_does_not_drop_the_rest(self):
-        tg = FakeTelegram(fail_texts=["PART2"])
+        tg = FakeTelegram(fail_texts=["PART2"], no_rich=True)
         tg.send(1, Msg("<b>h</b>", pre="PART1" + "x" * 4092 + "\nPART2" + "y" * 4092 + "\nPART3"))
         texts = [t for _, t in tg.sent]
         self.assertTrue(any("PART3" in t for t in texts))
@@ -90,7 +96,7 @@ class SendTest(unittest.TestCase):
 
 class ButtonsTest(unittest.TestCase):
     def test_buttons_attach_to_last_part_only(self):
-        tg = FakeTelegram()
+        tg = FakeTelegram(no_rich=True)
         body = "\n".join("x" * 90 for _ in range(100))
         tg.send(1, Msg("<b>h</b>", pre=body, buttons=[[("Refresh", "st:ref")]]))
         marks = [p.get("reply_markup") for m, p in tg.calls if m == "sendMessage"]
@@ -114,3 +120,64 @@ class ButtonsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeyboardTest(unittest.TestCase):
+    def test_optional_third_item_is_button_style(self):
+        import json
+        kb = json.loads(keyboard([[("Delete", "d", "danger"), ("Cancel", "x")]]))
+        self.assertEqual(kb["inline_keyboard"][0],
+                         [{"text": "Delete", "callback_data": "d", "style": "danger"},
+                          {"text": "Cancel", "callback_data": "x"}])
+
+
+class RichTest(unittest.TestCase):
+    def test_rich_msg_goes_out_as_a_rich_message_with_buttons(self):
+        import json
+        tg = FakeTelegram()
+        tg.send(1, Msg("plain", rich="<h3>Rich</h3>", buttons=[[("Back", "bl", "primary")]]))
+        method, params = tg.calls[-1]
+        self.assertEqual(method, "sendRichMessage")
+        self.assertEqual(json.loads(params["rich_message"]), {"html": "<h3>Rich</h3>"})
+        self.assertIn('"style": "primary"', params["reply_markup"])
+
+    def test_rich_rejected_falls_back_to_the_plain_version(self):
+        tg = FakeTelegram(no_rich=True)
+        tg.send(1, Msg("<b>plain</b>", rich="<h3>Rich</h3>"))
+        self.assertEqual(tg.sent, [("HTML", "<b>plain</b>")])
+
+    def test_long_output_becomes_one_message_with_a_collapsed_block(self):
+        tg = FakeTelegram()
+        body = "\n".join("line %04d " % i + "x" * 80 for i in range(200))
+        tg.send(1, Msg("<b>Restart failed</b>\nLast lines:", pre=body + "\n<oops>"))
+        self.assertEqual([m for m, _ in tg.calls], ["sendRichMessage"])
+        rich = tg.calls[0][1]["rich_message"]
+        self.assertIn("<details>", rich)
+        self.assertIn("&lt;oops&gt;", rich)
+        self.assertIn("<p><b>Restart failed</b></p>", rich)
+
+    def test_short_output_stays_plain(self):
+        tg = FakeTelegram()
+        tg.send(1, Msg("<b>Cmd</b>", pre="ok"))
+        self.assertEqual([m for m, _ in tg.calls], ["sendMessage"])
+
+    def test_edit_can_turn_a_message_rich(self):
+        tg = FakeTelegram()
+        tg.edit(1, 42, Msg("plain", rich="<h3>Rich</h3>"))
+        method, params = tg.calls[-1]
+        self.assertEqual(method, "editMessageText")
+        self.assertIn("rich_message", params)
+        self.assertNotIn("text", params)
+
+
+class TopicSendTest(unittest.TestCase):
+    def test_sends_into_a_topic(self):
+        tg = FakeTelegram()
+        tg.send(1, Msg("hi"), thread=5)
+        self.assertEqual(tg.calls[-1][1]["message_thread_id"], 5)
+
+    def test_deleted_topic_falls_back_to_main_chat(self):
+        tg = FakeTelegram(bad_thread=5)
+        tg.send(1, Msg("<b>alert</b>"), thread=5)
+        self.assertEqual(tg.sent, [("HTML", "<b>alert</b>")])
+        self.assertNotIn("message_thread_id", tg.calls[-1][1])

@@ -67,6 +67,23 @@ class OpsTest(unittest.TestCase):
         with tarfile.open(path) as t:
             self.assertIn("world/level.dat", t.getnames())
 
+    def test_long_actions_report_their_steps(self):
+        run = FakeRun(outputs={"logs --since": "Done (3.1s)!"})
+        ops = make(self.root, run=run)
+        steps = []
+        ops.on_step = steps.append
+        ops.backup()
+        self.assertEqual(steps, ["Saving the world", "Compressing the backup"])
+        steps.clear()
+        ops.reset_world()
+        self.assertEqual(steps, ["Stopping the server", "Starting the server"])
+        steps.clear()
+        ops.restart()
+        self.assertEqual(steps, ["Restarting the server", "Waiting for the world to load"])
+
+    def test_steps_are_optional(self):
+        make(self.root).backup()  # no on_step set: nothing breaks
+
     def test_backup_turns_save_on_even_if_tar_fails(self):
         rcon = FakeRcon()
         ops = make(self.root, rcon=rcon)

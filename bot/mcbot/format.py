@@ -4,7 +4,7 @@ import re
 import time
 from html import escape
 
-from .telegram import Msg
+from .telegram import Msg, details
 
 SERVER = "203.0.113.10"
 
@@ -27,6 +27,50 @@ MENU = [
 
 def e(text):
     return escape(str(text), quote=False)
+
+
+# Button colours: red for anything destructive, green for the main action,
+# blue for navigation. Cancel stays plain.
+def red(label, data):
+    return (label, data, "danger")
+
+
+def green(label, data):
+    return (label, data, "success")
+
+
+def blue(label, data):
+    return (label, data, "primary")
+
+
+def rbutton(label, data, style=None):
+    """A button inside a rich message (e.g. in a table row)."""
+    st = f' style="{style}"' if style else ""
+    return f'<tg-button type="callback_data"{st} data="{e(data)}">{e(label)}</tg-button>'
+
+
+def table(head, rows):
+    """Rich-message table; cells are already-formatted HTML."""
+    th = "".join(f"<th>{h}</th>" for h in head)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+    return f"<table bordered striped compact><tr>{th}</tr>{body}</table>"
+
+
+def stamp_unix(name):
+    """Unix time from a world-YYYY-MM-DD-HHMM name (server local time), or None."""
+    m = re.search(r"(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})", name)
+    if not m:
+        return None
+    try:
+        return time.mktime(time.strptime(f"{m.group(1)} {m.group(2)}:{m.group(3)}", "%Y-%m-%d %H:%M"))
+    except ValueError:
+        return None
+
+
+def when(unix, fmt="dt"):
+    """A time Telegram shows in the reader's own timezone; server time is the fallback."""
+    fallback = time.strftime("%Y-%m-%d %H:%M", time.localtime(unix))
+    return f'<tg-time unix="{int(unix)}" format="{fmt}">{fallback}</tg-time>'
 
 
 def code(text):
@@ -77,8 +121,8 @@ def hint_msg():
     return Msg("Send /help to see what I can do.")
 
 
-def working_msg(cmd):
-    text = {
+def working_title(cmd):
+    return {
         "/restart": "Restarting the server…",
         "/backup": "Backing up the world…",
         "/update": "Checking for a new version…",
@@ -86,7 +130,16 @@ def working_msg(cmd):
         "/restore": "Restoring the backup and restarting…",
         "/switch": "Switching worlds and restarting…",
     }.get(cmd, "Working on it…")
-    return Msg(f"⏳ <i>{e(text)}</i>")
+
+
+def working_msg(cmd):
+    return Msg(f"⏳ <i>{e(working_title(cmd))}</i>")
+
+
+def progress_msg(title, step, elapsed):
+    m, s = divmod(int(elapsed), 60)
+    line = f"\n{e(step)}…" if step else ""
+    return Msg(f"⏳ <b>{e(title)}</b>{line}\n<i>{m}:{s:02d} elapsed</i>")
 
 
 def error_msg(exc):
@@ -127,11 +180,27 @@ def status_msg(st, version, load=None):
             f"CPU {e(load['cpu'])} · RAM {e(load['mem'])}\n"
             f"World {load['world_mb']:.1f} MB · Disk {load['disk_free_gb']:.0f} GB free"
         )
-    return Msg("\n".join(lines), buttons=[[("🔄 Refresh", "st"), ("👥 Players", "pl")]])
+    rows = [["Version", code(version or "?")]]
+    if st["detail"]:
+        rows.append(["State", f"<i>{e(st['detail'])}</i>"])
+    if st["state"] == "running":
+        if p is None:
+            rows.append(["Players", "<i>unavailable (still starting?)</i>"])
+        else:
+            names = ", ".join(e(n) for n in p["names"])
+            rows.append(["Players", f"<b>{p['online']}/{p['max']}</b>" + (f" · {names}" if names else "")])
+    if load:
+        rows += [["CPU", e(load["cpu"])], ["RAM", e(load["mem"])],
+                 ["World", f"{load['world_mb']:.1f} MB"],
+                 ["Disk", f"{load['disk_free_gb']:.0f} GB free"]]
+    rich = f"<h3>{head}</h3>" + table(["", ""], rows)
+    return Msg("\n".join(lines), buttons=[[blue("🔄 Refresh", "st"), blue("👥 Players", "pl")]],
+               rich=rich)
 
 
 def logs_msg(n, text):
-    return Msg(f"📜 <b>Last {n} log lines</b>", pre=text)
+    return Msg(f"📜 <b>Last {n} log lines</b>", pre=text,
+               rich=f"<h3>📜 Last {n} log lines</h3>" + details(text, "Server log", open_=True))
 
 
 def game_msg(command, output):
@@ -164,7 +233,7 @@ def reset_prompt_msg(window):
         "Players keep their passwords.\n"
         "\n"
         f"<i>Tap below or send /confirm within {window} s.</i>",
-        buttons=[[("🌱 Yes, new world", "rw:ok"), ("Cancel", "x")]],
+        buttons=[[red("🌱 Yes, new world", "rw:ok"), ("Cancel", "x")]],
     )
 
 
@@ -266,15 +335,20 @@ def players_msg(p):
     if p is None:
         return Msg("⚠️ <b>Couldn't get the player list</b>\nIs the server running? Try /status.")
     if not p["names"]:
-        return Msg(f"👥 <b>Nobody online</b> (0/{p['max']})", buttons=[[("🔄 Refresh", "pl")]])
-    rows = [[(f"👢 Kick {n}", f"kick:{n}"), (f"🔑 Reset {n}'s password", f"rp:{n}")] for n in p["names"]]
-    rows.append([("🔄 Refresh", "pl")])
+        return Msg(f"👥 <b>Nobody online</b> (0/{p['max']})", buttons=[[blue("🔄 Refresh", "pl")]])
+    rows = [[red(f"👢 Kick {n}", f"kick:{n}"), (f"🔑 Reset {n}'s password", f"rp:{n}")] for n in p["names"]]
+    rows.append([blue("🔄 Refresh", "pl")])
     names = "\n".join(f"• {e(n)}" for n in p["names"])
-    return Msg(f"👥 <b>{p['online']}/{p['max']} online</b>\n{names}", buttons=rows)
+    rich = (f"<h3>👥 {p['online']}/{p['max']} online</h3>" + table(
+        ["Player", ""],
+        [[f"<b>{e(n)}</b>", rbutton("👢 Kick", f"kick:{n}", "danger") + " "
+          + rbutton("🔑 Reset password", f"rp:{n}")] for n in p["names"]]))
+    return Msg(f"👥 <b>{p['online']}/{p['max']} online</b>\n{names}", buttons=rows,
+               rich=rich, rich_buttons=rows[-1:])
 
 
 def kicked_msg(name):
-    return Msg(f"👢 Kicked <b>{e(name)}</b>.", buttons=[[("👥 Players", "pl")]])
+    return Msg(f"👢 Kicked <b>{e(name)}</b>.", buttons=[[blue("👥 Players", "pl")]])
 
 
 def resetpass_prompt_msg(name):
@@ -282,7 +356,7 @@ def resetpass_prompt_msg(name):
         f"🔑 <b>Reset {e(name)}'s password?</b>\n"
         "Their registration is removed and they're kicked if online. "
         "Next time they join they <code>/register</code> a new password.",
-        buttons=[[("🔑 Yes, reset", f"rp!:{name}"), ("Cancel", "x")]],
+        buttons=[[red("🔑 Yes, reset", f"rp!:{name}"), ("Cancel", "x")]],
     )
 
 
@@ -299,35 +373,55 @@ def backup_label(name):
     return f"{stem[:10]} {stem[11:13]}:{stem[13:15]}" if len(stem) == 15 else stem
 
 
+def backup_when(path):
+    unix = stamp_unix(path.name)
+    return when(unix) if unix else e(backup_label(path.name))
+
+
+def taken(path):
+    try:
+        return f"Taken {when(path.stat().st_mtime, 'wDt')} · "
+    except OSError:
+        return ""
+
+
 def backups_msg(paths):
     if not paths:
         return Msg("💾 <b>No backups yet</b>\nSend /backup to make one.")
     newest = sorted(paths, key=lambda p: p.name, reverse=True)[:8]
     rows = [[(f"💾 {backup_label(p.name)} · {mb(p)}", f"b:{p.name}")] for p in newest]
     more = f"\n<i>Showing the newest 8 of {len(paths)}.</i>" if len(paths) > 8 else ""
-    return Msg(f"💾 <b>{len(paths)} backup{'s' if len(paths) != 1 else ''}</b>\n"
-               "Tap one to restore or delete it." + more, buttons=rows)
+    title = f"💾 {len(paths)} backup{'s' if len(paths) != 1 else ''}"
+    newest10 = sorted(paths, key=lambda p: p.name, reverse=True)[:10]
+    rich = f"<h3>{title}</h3>" + table(
+        ["Taken", "Size", ""],
+        [[backup_when(p), mb(p), rbutton("↩️ Restore", f"rs:{p.name}", "success") + " "
+          + rbutton("🗑 Delete", f"bd:{p.name}", "danger")] for p in newest10])
+    if len(paths) > 10:
+        rich += f"<p><i>Showing the newest 10 of {len(paths)}.</i></p>"
+    return Msg(f"<b>{title}</b>\nTap one to restore or delete it." + more, buttons=rows,
+               rich=rich, rich_buttons=[])
 
 
 def backup_page_msg(path):
     return Msg(
         f"💾 <b>Backup from {e(backup_label(path.name))}</b>\n"
-        f"{mb(path)} · {code(path.name)}",
-        buttons=[[("↩️ Restore this backup", f"rs:{path.name}"), ("🗑 Delete", f"bd:{path.name}")],
-                 [("← Back", "bl")]],
+        f"{taken(path)}{mb(path)}\n{code(path.name)}",
+        buttons=[[green("↩️ Restore this backup", f"rs:{path.name}"), red("🗑 Delete", f"bd:{path.name}")],
+                 [blue("← Back", "bl")]],
     )
 
 
 def delete_backup_prompt_msg(name):
     return Msg(
         f"🗑 <b>Delete the backup from {e(backup_label(name))}?</b>\nThis can't be undone.",
-        buttons=[[("🗑 Yes, delete", f"bd!:{name}"), ("Cancel", "bl")]],
+        buttons=[[red("🗑 Yes, delete", f"bd!:{name}"), ("Cancel", "bl")]],
     )
 
 
 def backup_deleted_msg(name):
     return Msg(f"🗑 Deleted the backup from <b>{e(backup_label(name))}</b>.",
-               buttons=[[("← Backups", "bl")]])
+               buttons=[[blue("← Backups", "bl")]])
 
 
 def restore_prompt_msg(name):
@@ -335,7 +429,7 @@ def restore_prompt_msg(name):
         f"↩️ <b>Restore the backup from {e(backup_label(name))}?</b>\n"
         "The server restarts. The current world is archived first, not deleted.\n"
         "\n<i>Confirm within 60 s.</i>",
-        buttons=[[("↩️ Yes, restore", f"rs!:{name}"), ("Cancel", "x")]],
+        buttons=[[green("↩️ Yes, restore", f"rs!:{name}"), ("Cancel", "bl")]],
     )
 
 
@@ -355,7 +449,7 @@ def down_alert_msg(state, health):
     return Msg(
         "🚨 <b>Server is down</b>\n"
         f"Container state: <code>{e(what)}</code> for over a minute.",
-        buttons=[[("🔄 Restart", "act:restart"), ("📜 Logs", "act:logs")]],
+        buttons=[[green("🔄 Restart", "act:restart"), blue("📜 Logs", "act:logs")]],
     )
 
 
@@ -392,17 +486,32 @@ def worlds_msg(live_mb, worlds):
     shown = worlds[:8]
     rows = [[(f"📦 {world_label(w['name'])} · {w['size_mb']:.0f} MB", f"w:{w['name']}")] for w in shown]
     more = f"\n<i>Showing the newest 8 of {len(worlds)}.</i>" if len(worlds) > 8 else ""
+    rich = (f"<h3>🌍 Worlds</h3><p>Live world: <b>{live_mb:.1f} MB</b></p>" + table(
+        ["Archived world", "Size", ""],
+        [[world_cell(w), f"{w['size_mb']:.0f} MB",
+          rbutton("🔀 Switch", f"ws:{w['name']}", "success") + " "
+          + rbutton("🗑 Delete", f"wd:{w['name']}", "danger")] for w in worlds[:10]]))
+    if len(worlds) > 10:
+        rich += f"<p><i>Showing the newest 10 of {len(worlds)}.</i></p>"
     return Msg(head + f"\n\n{len(worlds)} archived. Tap one to switch to it or delete it." + more,
-               buttons=rows)
+               buttons=rows, rich=rich, rich_buttons=[])
+
+
+def world_cell(w):
+    unix = stamp_unix(w["name"])
+    if not unix:
+        return f"<b>{e(w['name'])}</b>"
+    kind = world_label(w["name"]).partition(" · ")
+    prefix = f"<i>{e(kind[0])}</i> · " if kind[1] else ""
+    return prefix + when(unix)
 
 
 def world_page_msg(w):
-    archived = time.strftime("%Y-%m-%d %H:%M", time.localtime(w["mtime"]))
     return Msg(
         f"📦 <b>{e(world_label(w['name']))}</b>\n"
-        f"{w['size_mb']:.1f} MB · archived {archived}\n{code(w['name'])}",
-        buttons=[[("🔀 Switch to this world", f"ws:{w['name']}"), ("🗑 Delete", f"wd:{w['name']}")],
-                 [("← Back", "wl")]],
+        f"{w['size_mb']:.1f} MB · archived {when(w['mtime'], 'wDt')}\n{code(w['name'])}",
+        buttons=[[green("🔀 Switch to this world", f"ws:{w['name']}"), red("🗑 Delete", f"wd:{w['name']}")],
+                 [blue("← Back", "wl")]],
     )
 
 
@@ -411,7 +520,7 @@ def switch_prompt_msg(name):
         f"🔀 <b>Switch to {e(world_label(name))}?</b>\n"
         "The server restarts. The live world is archived, so you can switch back.\n"
         "\n<i>Confirm within 60 s.</i>",
-        buttons=[[("🔀 Yes, switch", f"ws!:{name}"), ("Cancel", f"w:{name}")]],
+        buttons=[[green("🔀 Yes, switch", f"ws!:{name}"), ("Cancel", "wl")]],
     )
 
 
@@ -421,7 +530,7 @@ def switched_msg(res):
         f"🔀 <b>Now playing {e(world_label(res['switched_to']))}</b>\n"
         f"The server restarted {running}.\n"
         f"Previous world archived as {code(res['archived'].name)}.",
-        buttons=[[("🌍 Worlds", "wl")]],
+        buttons=[[blue("🌍 Worlds", "wl")]],
     )
 
 
@@ -429,9 +538,9 @@ def delete_world_prompt_msg(name):
     return Msg(
         f"🗑 <b>Delete {e(world_label(name))} for good?</b>\nThis can't be undone.\n"
         "\n<i>Confirm within 60 s.</i>",
-        buttons=[[("🗑 Yes, delete", f"wd!:{name}"), ("Cancel", f"w:{name}")]],
+        buttons=[[red("🗑 Yes, delete", f"wd!:{name}"), ("Cancel", "wl")]],
     )
 
 
 def world_deleted_msg(name):
-    return Msg(f"🗑 Deleted <b>{e(world_label(name))}</b>.", buttons=[[("← Worlds", "wl")]])
+    return Msg(f"🗑 Deleted <b>{e(world_label(name))}</b>.", buttons=[[blue("← Worlds", "wl")]])

@@ -6,7 +6,11 @@ A Fabric Minecraft server in Docker, run from a private Telegram bot.
   ScalableLux, Krypton, EasyAuth). The game version is pinned in `.env`.
 - **Bot:** a Python script using only the standard library, run by systemd. It answers one
   Telegram account, sends game commands over RCON, and handles restart, backup, world
-  reset and version updates (with automatic rollback).
+  reset and version updates (with automatic rollback). Lists (status, backups, worlds,
+  players, logs) are Telegram rich messages: tables with buttons in each row and
+  collapsible logs, with a plain-text fallback. Slow actions show live progress. Times
+  appear in the reader's own timezone. Alerts and join/leave pings go to their own
+  topics in the bot chat (ids kept in `bot/topics.json`).
 - **Weekly job:** a systemd timer. If the world changed, it backs up, deletes backups older
   than 30 days. It also messages you when a newer Minecraft
   version is supported by every mod.
