@@ -104,25 +104,41 @@ def _setup():
     return root, ops, tg, owner
 
 
+def process_update(upd, state, ops, send, save_offset):
+    """Handle one Telegram update. The offset is saved first, so a crash
+    mid-command never replays it; timing uses the message's send time."""
+    save_offset(upd["update_id"] + 1)
+    msg = upd.get("message") or {}
+    uid = (msg.get("from") or {}).get("id")
+    if uid != state["owner_id"]:
+        return
+    chat = (msg.get("chat") or {}).get("id")
+    text = msg.get("text", "")
+    if text.split(" ")[0].split("@")[0].lower() in SLOW:
+        send(chat, "⏳ Working on it…")
+    reply = handle(text, uid, state, ops, msg.get("date", time.time()))
+    if reply is not None:
+        send(chat, reply if reply.strip() else "(no output)")
+
+
 def serve():
     root, ops, tg, owner = _setup()
     state = {"owner_id": owner, "env": root / ".env"}
-    offset = 0
+    offset_file = root / "bot" / "offset"
+    try:
+        offset = int(offset_file.read_text())
+    except (OSError, ValueError):
+        offset = 0
+
+    def save_offset(value):
+        nonlocal offset
+        offset = value
+        offset_file.write_text(str(value))
+
     while True:
         for upd in tg.get_updates(offset):
-            offset = upd["update_id"] + 1
-            msg = upd.get("message") or {}
-            uid = (msg.get("from") or {}).get("id")
-            chat = (msg.get("chat") or {}).get("id")
-            text = msg.get("text", "")
-            if uid != owner:
-                continue
             try:
-                if text.split(" ")[0].split("@")[0].lower() in SLOW:
-                    tg.send(chat, "⏳ Working on it…")
-                reply = handle(text, uid, state, ops, time.time())
-                if reply:
-                    tg.send(chat, reply)
+                process_update(upd, state, ops, tg.send, save_offset)
             except Exception as e:
                 print(f"error handling update: {e}", file=sys.stderr, flush=True)
 

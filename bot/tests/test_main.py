@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from mcbot.main import handle, weekly
+from mcbot.main import handle, process_update, weekly
 
 OWNER = 111
 
@@ -110,6 +110,52 @@ class WeeklyTest(unittest.TestCase):
         self.assertEqual(ops.calls, [("backup",)])
         self.assertEqual(len(sent), 1)
         self.assertIn("disk full", sent[0])
+
+
+def upd(uid_, text, date, update_id=1):
+    return {"update_id": update_id,
+            "message": {"from": {"id": uid_}, "chat": {"id": uid_}, "text": text, "date": date}}
+
+
+class ProcessUpdateTest(unittest.TestCase):
+    def run_updates(self, ops, updates, st=None):
+        st = st or state()
+        events = []
+        for u in updates:
+            process_update(u, st, ops,
+                           send=lambda chat, text: events.append(("send", chat, text)),
+                           save_offset=lambda off: events.append(("offset", off)))
+        return events
+
+    def test_empty_reply_still_answers(self):
+        ops = FakeOps()
+        ops.rcon = lambda cmd: ""
+        events = self.run_updates(ops, [upd(OWNER, "/say hi", 100)])
+        self.assertIn(("send", OWNER, "(no output)"), events)
+
+    def test_non_owner_gets_nothing_but_offset_advances(self):
+        events = self.run_updates(FakeOps(), [upd(999, "/status", 100, update_id=7)])
+        self.assertEqual(events, [("offset", 8)])
+
+    def test_offset_saved_before_command_runs(self):
+        ops = FakeOps()
+        order = []
+        ops.status = lambda: order.append("ran") or "running"
+        st = state()
+        process_update(upd(OWNER, "/status", 100, update_id=4), st, ops,
+                       send=lambda c, t: None, save_offset=lambda off: order.append(("offset", off)))
+        self.assertEqual(order, [("offset", 5), "ran"])
+
+    def test_queued_late_confirm_uses_send_time(self):
+        ops = FakeOps()
+        # both processed back to back, but /confirm was SENT 120 s later
+        self.run_updates(ops, [upd(OWNER, "/resetworld", 1000, 1), upd(OWNER, "/confirm", 1120, 2)])
+        self.assertNotIn(("reset_world",), ops.calls)
+
+    def test_timely_confirm_resets(self):
+        ops = FakeOps()
+        self.run_updates(ops, [upd(OWNER, "/resetworld", 1000, 1), upd(OWNER, "/confirm", 1030, 2)])
+        self.assertIn(("reset_world",), ops.calls)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import struct
 
 AUTH = 3
 COMMAND = 2
+SENTINEL = 200  # unknown type; Minecraft answers 'Unknown request'
 
 
 class RconError(Exception):
@@ -42,7 +43,14 @@ def rcon_command(cmd, password, host="127.0.0.1", port=25575, timeout=10.0):
             if req_id == -1:
                 raise RconError("RCON authentication failed")
             _send(sock, 2, COMMAND, cmd)
-            _, _, body = _recv(sock)
-            return body
+            # Long replies arrive in several packets. Send a second, invalid packet:
+            # its answer (id 3) marks the end of the command's reply.
+            _send(sock, 3, SENTINEL, "")
+            body = ""
+            while True:
+                req_id, _, part = _recv(sock)
+                if req_id == 3:
+                    return body
+                body += part
     except OSError as e:
         raise RconError(f"RCON connection failed: {e}") from e

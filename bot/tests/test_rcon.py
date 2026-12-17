@@ -43,7 +43,13 @@ class FakeRcon:
             if not ok:
                 return
             req_id, ptype, body = _read_packet(conn)
-            conn.sendall(_packet(req_id, 0, self.replies.get(body, "")))
+            reply = self.replies.get(body, "")
+            chunks = [reply[i:i + 4096] for i in range(0, len(reply), 4096)] or [""]
+            for c in chunks:
+                conn.sendall(_packet(req_id, 0, c))
+            # Minecraft answers an unknown packet type with "Unknown request"
+            sentinel_id, _, _ = _read_packet(conn)
+            conn.sendall(_packet(sentinel_id, 0, "Unknown request c8"))
 
 
 class RconTest(unittest.TestCase):
@@ -51,6 +57,11 @@ class RconTest(unittest.TestCase):
         srv = FakeRcon("pw", {"list": "There are 0 of a maximum of 20 players online"})
         out = rcon_command("list", "pw", port=srv.port)
         self.assertEqual(out, "There are 0 of a maximum of 20 players online")
+
+    def test_long_reply_split_across_packets_is_joined(self):
+        long = "x" * 9000
+        srv = FakeRcon("pw", {"help": long})
+        self.assertEqual(rcon_command("help", "pw", port=srv.port), long)
 
     def test_bad_password_raises(self):
         srv = FakeRcon("pw", {})

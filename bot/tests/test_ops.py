@@ -3,6 +3,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
@@ -135,6 +136,39 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(env.read_text(), "VERSION=26.4\n")
         self.assertEqual((world / "level.dat").read_text(), "w1")
         self.assertIn("26.4", msg)
+
+
+    def test_backup_failure_leaves_no_partial_file(self):
+        ops = make(self.root)
+        with mock.patch("tarfile.TarFile.add", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                ops.backup()
+        self.assertEqual(list((self.root / "backups").iterdir()), [])
+
+    def test_update_rollback_aborts_if_stop_fails(self):
+        ops, env, world = self._update_setup([False])
+        ops.run.fail_on = "stop"
+        ok, msg = ops.update("26.5", env)
+        self.assertFalse(ok)
+        self.assertTrue(world.exists())  # nothing deleted while server may still run
+        self.assertIn("world-2026-12-20-0500.tar.gz", msg)
+
+    def test_update_rollback_keeps_failed_world_when_restore_fails(self):
+        ops, env, world = self._update_setup([False])
+        real_on_up = ops.run.outputs["up -d"]
+
+        def corrupt_backup_then_up():
+            for b in (self.root / "backups").glob("world-*.tar.gz"):
+                b.write_bytes(b"not a tarball")
+            return real_on_up()
+
+        ops.run.outputs["up -d"] = corrupt_backup_then_up
+        ok, msg = ops.update("26.5", env)
+        self.assertFalse(ok)
+        self.assertIn("world-2026-12-20-0500.tar.gz", msg)
+        failed = list((self.root / "archive").glob("world-failed-*"))
+        self.assertEqual(len(failed), 1)
+        self.assertEqual((failed[0] / "level.dat").read_text(), "upgraded")
 
 
 if __name__ == "__main__":

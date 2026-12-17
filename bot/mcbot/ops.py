@@ -75,11 +75,16 @@ class Ops:
         """Archive data/world into backups/; pauses autosave while copying."""
         self._rcon_quiet("save-off")
         self._rcon_quiet("save-all flush")
+        path = self.root / "backups" / f"world-{self._stamp()}.tar.gz"
+        part = path.with_name(path.name + ".part")
         try:
-            path = self.root / "backups" / f"world-{self._stamp()}.tar.gz"
-            with tarfile.open(path, "w:gz") as tar:
+            with tarfile.open(part, "w:gz") as tar:
                 tar.add(self.world, arcname="world")
+            part.rename(path)
             return path
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
         finally:
             self._rcon_quiet("save-on")
 
@@ -112,14 +117,34 @@ class Ops:
             return True, f"✅ Updated {old} → {target}. Backup: {backup.name}"
         failure_logs = self.logs(20)
         write_version(env, old)
-        self.compose("stop", "mc")
+        code, out = self.compose("stop", "mc")
+        if code != 0:
+            return False, (
+                f"❌ {target} did not start, and stopping the server for rollback failed:\n{out}\n"
+                f"The world was NOT touched. .env is back on {old}. "
+                f"Pre-update backup: {backup.name}. Try /restart."
+            )
+        failed = self.root / "archive" / f"world-failed-{self._stamp()}"
         if self.world.exists():
-            shutil.rmtree(self.world)
-        with tarfile.open(backup) as tar:
-            if hasattr(tarfile, "data_filter"):  # Python >= 3.11.4
-                tar.extractall(self.world.parent, filter="data")
-            else:
-                tar.extractall(self.world.parent)
+            shutil.move(str(self.world), str(failed))
+        restore = self.world.with_name("world.restore")
+        try:
+            shutil.rmtree(restore, ignore_errors=True)
+            restore.mkdir()
+            with tarfile.open(backup) as tar:
+                if hasattr(tarfile, "data_filter"):  # Python >= 3.11.4
+                    tar.extractall(restore, filter="data")
+                else:
+                    tar.extractall(restore)
+            (restore / "world").rename(self.world)
+            restore.rmdir()
+        except Exception as e:
+            shutil.rmtree(restore, ignore_errors=True)
+            return False, (
+                f"❌ {target} did not start, and restoring {backup.name} failed: {e}\n"
+                f"The server is stopped. The world {target} touched is kept as {failed.name}; "
+                f"the pre-update backup is {backup.name}. .env is back on {old}."
+            )
         since = self._since()
         self.compose("up", "-d")
         back = "and it is running again" if self.wait_ready(since) else "but it has NOT come back up yet"
