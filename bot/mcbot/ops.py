@@ -16,7 +16,6 @@ from pathlib import Path
 from .rcon import RconError
 from .versions import read_version, write_version
 
-OFFSITE_BWLIMIT_KBPS = 5000  # keep the copy from crowding out players' traffic
 FLUSH_TIMEOUT = 180  # "save-all flush" writes every loaded chunk; big worlds take a while
 PLAYERS_RE = re.compile(r"There are (\d+) of a max(?:imum)? of (\d+) players online:?\s*(.*)", re.S)
 
@@ -168,23 +167,6 @@ class Ops:
             if f.parent != self.world and f.is_file() and f.stat().st_mtime > last:
                 return True
         return False
-
-    def offsite_sync(self):
-        """Mirror backups/ to the host in secrets/offsite, at low priority.
-
-        Returns (ok, output); ok is None when no off-site host is configured."""
-        conf = self.root / "secrets" / "offsite"
-        if not conf.exists():
-            return None, "not configured"
-        dest = conf.read_text().strip()
-        key = self.root / "secrets" / "offsite_key"
-        ssh = f"ssh -i {key} -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new"
-        code, out = self.run([
-            "nice", "-n", "19", "ionice", "-c3",
-            "rsync", "-a", "--delete", f"--bwlimit={OFFSITE_BWLIMIT_KBPS}", "-e", ssh,
-            str(self.root / "backups") + "/", f"{dest}:./",
-        ])
-        return code == 0, out
 
     def prune_backups(self, days=30):
         cutoff = self.now().timestamp() - days * 86400

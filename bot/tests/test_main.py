@@ -10,18 +10,13 @@ OWNER = 111
 
 
 class FakeOps:
-    def __init__(self, fail_backup=False, changed=True, offsite=(True, "")):
+    def __init__(self, fail_backup=False, changed=True):
         self.calls = []
         self.fail_backup = fail_backup
         self.changed = changed
-        self.offsite = offsite
 
     def needs_backup(self):
         return self.changed
-
-    def offsite_sync(self):
-        self.calls.append(("offsite",))
-        return self.offsite
 
     def rcon(self, cmd):
         self.calls.append(("rcon", cmd))
@@ -135,13 +130,6 @@ class WeeklyTest(unittest.TestCase):
         self.assertEqual(ops.calls, [])
         self.assertEqual(sent, [])
 
-    def test_weekly_reports_offsite_failure(self):
-        ops = FakeOps(offsite=(False, "ssh: connect timed out"))
-        sent = self.run_weekly(ops, lambda cur: None)
-        self.assertEqual(len(sent), 1)
-        self.assertIn("off-site", sent[0].html)
-        self.assertIn("timed out", sent[0].pre)
-
     def run_weekly(self, ops, find):
         sent = []
         weekly(ops, current="26.4", notify=sent.append, find=find)
@@ -150,7 +138,7 @@ class WeeklyTest(unittest.TestCase):
     def test_weekly_backs_up_prunes_and_notifies_only_when_upgrade(self):
         ops = FakeOps()
         sent = self.run_weekly(ops, lambda cur: "26.5")
-        self.assertEqual(ops.calls, [("backup",), ("prune", 30), ("offsite",)])
+        self.assertEqual(ops.calls, [("backup",), ("prune", 30)])
         self.assertEqual(len(sent), 1)
         self.assertIn("26.5", sent[0].html)
         self.assertIn("/update", sent[0].html)
@@ -163,7 +151,7 @@ class WeeklyTest(unittest.TestCase):
             raise OSError("offline")
 
         sent = self.run_weekly(ops, boom)
-        self.assertEqual(ops.calls, [("backup",), ("prune", 30), ("offsite",)])
+        self.assertEqual(ops.calls, [("backup",), ("prune", 30)])
         self.assertEqual(sent, [])
 
     def test_weekly_reports_backup_failure_and_skips_prune(self):

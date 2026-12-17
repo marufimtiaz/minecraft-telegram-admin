@@ -8,7 +8,7 @@ A Fabric Minecraft server in Docker, run from a private Telegram bot.
   Telegram account, sends game commands over RCON, and handles restart, backup, world
   reset and version updates (with automatic rollback).
 - **Weekly job:** a systemd timer. If the world changed, it backs up, deletes backups older
-  than 30 days, and copies them off-site. It also messages you when a newer Minecraft
+  than 30 days. It also messages you when a newer Minecraft
   version is supported by every mod.
 
 Layout:

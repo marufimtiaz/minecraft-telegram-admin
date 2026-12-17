@@ -225,7 +225,3 @@ def weekly_failed_msg(exc):
     return Msg("⚠️ <b>Weekly backup failed</b>\nOld backups were kept.",
                pre=f"{type(exc).__name__}: {exc}")
 
-
-def offsite_failed_msg(output):
-    return Msg("⚠️ <b>Weekly off-site copy failed</b>\nThe backup is saved on this server; "
-               "the copy to the other server will be retried next week.", pre=output or "")
