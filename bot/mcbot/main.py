@@ -1,8 +1,9 @@
-"""Telegram command dispatch and the weekly job."""
+"""Telegram command dispatch, button presses, the background monitor and the weekly job."""
 
 import functools
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -14,22 +15,52 @@ from .versions import UpgradeCheckError, find_upgrade, read_version
 
 CONFIRM_WINDOW = 60
 SLOW = {"/restart", "/update", "/confirm", "/backup"}
+SLOW_BUTTONS = {"rw:ok": "/confirm", "rs!": "/restore", "act:restart": "/restart"}
+MONITOR_INTERVAL = 30   # seconds between checks
+DOWN_AFTER = 3          # consecutive bad checks before alerting (~90 s)
 
 
 def _version(st):
     return st.get("version", read_version)(st["env"])
 
 
+def notify_enabled(st):
+    try:
+        return st["notify_file"].read_text().strip() != "off"
+    except (KeyError, OSError):
+        return True
+
+
+# ---- typed commands --------------------------------------------------------------
+
 def _command(ops, cmd, args, st, now):
     if cmd in ("/help", "/start"):
         return fmt.help_msg()
     if cmd == "/status":
-        return fmt.status_msg(ops.status(), _version(st))
+        return fmt.status_msg(ops.status(), _version(st), ops.load())
+    if cmd == "/players":
+        return fmt.players_msg(ops.players())
     if cmd == "/restart":
         return fmt.restart_msg(ops.restart())
     if cmd == "/backup":
         path = ops.backup()
         return fmt.backup_msg(path, len(ops.backups()))
+    if cmd == "/backups":
+        return fmt.backups_msg(ops.backups())
+    if cmd == "/restore":
+        name = args.strip()
+        if not name:
+            return fmt.backups_msg(ops.backups())
+        return fmt.restore_prompt_msg(name)
+    if cmd == "/resetpass":
+        if not args.strip():
+            return fmt.Msg("Usage: <code>/resetpass PlayerName</code>")
+        return fmt.resetpass_prompt_msg(args.strip())
+    if cmd == "/notify":
+        choice = args.strip().lower()
+        if choice in ("on", "off"):
+            st["notify_file"].write_text(choice)
+        return fmt.notify_msg(notify_enabled(st))
     if cmd == "/logs":
         n = min(int(args), 500) if args.strip().isdigit() else 30
         return fmt.logs_msg(n, ops.logs(n))
@@ -63,6 +94,17 @@ def parse_command(text, bot_username):
     return name.lower(), args
 
 
+def _guard(fn):
+    try:
+        return fn()
+    except BusyError:
+        return fmt.busy_msg()
+    except ValueError as exc:
+        return fmt.Msg(f"⚠️ {fmt.e(exc)}")
+    except Exception as exc:  # report, never crash the bot
+        return fmt.error_msg(exc)
+
+
 def handle(text, user_id, state, ops, now):
     """The reply Msg for a message, or None when it must be ignored."""
     if user_id != state["owner_id"]:
@@ -74,13 +116,89 @@ def handle(text, user_id, state, ops, now):
     if parsed is None:
         return None
     cmd, args = parsed
-    try:
-        return _command(ops, cmd, args, state, now)
-    except BusyError:
-        return fmt.busy_msg()
-    except Exception as exc:  # report, never crash the bot
-        return fmt.error_msg(exc)
+    return _guard(lambda: _command(ops, cmd, args, state, now))
 
+
+# ---- button presses -------------------------------------------------------------
+
+def _callback(data, st, ops, now, sent_at):
+    action, _, arg = data.partition(":")
+    confirmed = action in ("rw", "rs!", "rp!")
+    if confirmed and now - sent_at > CONFIRM_WINDOW:
+        return fmt.expired_msg()
+    if data == "x":
+        return fmt.cancelled_msg()
+    if data == "st":
+        return fmt.status_msg(ops.status(), _version(st), ops.load())
+    if data == "pl":
+        return fmt.players_msg(ops.players())
+    if data == "rw:ok":
+        return fmt.reset_done_msg(ops.reset_world())
+    if action == "kick":
+        ops.kick(arg)
+        return fmt.kicked_msg(arg)
+    if action == "rp":
+        return fmt.resetpass_prompt_msg(arg)
+    if action == "rp!":
+        ops.reset_password(arg)
+        return fmt.resetpass_done_msg(arg)
+    if action == "rs":
+        return fmt.restore_prompt_msg(arg)
+    if action == "rs!":
+        return fmt.restore_done_msg(ops.restore_backup(arg))
+    if data == "act:restart":
+        return fmt.restart_msg(ops.restart())
+    if data == "act:logs":
+        return fmt.logs_msg(30, ops.logs(30))
+    return fmt.Msg("⚠️ Unknown button.")
+
+
+def handle_callback(data, user_id, state, ops, now, sent_at):
+    """The Msg that replaces the pressed message, or None for strangers."""
+    if user_id != state["owner_id"]:
+        return None
+    return _guard(lambda: _callback(data or "", state, ops, now, sent_at))
+
+
+# ---- background monitor -----------------------------------------------------------
+
+def monitor_tick(ops, mon, notify, now, events_on):
+    """One check: alert after DOWN_AFTER bad checks, say when it's back,
+    and (if enabled) ping joins/leaves. Planned operations are never alerts."""
+    since = mon.get("since", now)
+    mon["since"] = now
+    if ops.is_busy():
+        mon["bad"] = 0
+        return
+    state, health = ops.health()
+    bad = state != "running" or health == "unhealthy"
+    if bad:
+        mon["bad"] = mon.get("bad", 0) + 1
+        if mon["bad"] >= DOWN_AFTER and not mon.get("alerted"):
+            mon["alerted"] = True
+            notify(fmt.down_alert_msg(state, health))
+        return
+    mon["bad"] = 0
+    if mon.get("alerted"):
+        mon["alerted"] = False
+        notify(fmt.recovered_msg())
+    if events_on:
+        events = ops.player_events(since)
+        if events:
+            notify(fmt.events_msg(events))
+
+
+def _monitor_loop(ops, state, notify):
+    mon = {}
+    while True:
+        try:
+            monitor_tick(ops, mon, notify, time.time(), notify_enabled(state))
+        except Exception as exc:
+            print(f"monitor: {exc}", file=sys.stderr, flush=True)
+        time.sleep(MONITOR_INTERVAL)
+
+
+# ---- weekly ---------------------------------------------------------------------
 
 def weekly(ops, current, notify, find=find_upgrade):
     """Sunday job: if the world changed, back up and prune; then announce a safe upgrade."""
@@ -99,6 +217,8 @@ def weekly(ops, current, notify, find=find_upgrade):
         notify(fmt.weekly_upgrade_msg(current, target))
 
 
+# ---- wiring ---------------------------------------------------------------------
+
 def _setup(wait_for_lock=False):
     root = Path(os.environ.get("MC_ROOT", "/srv/minecraft"))
     secrets = root / "secrets"
@@ -109,10 +229,26 @@ def _setup(wait_for_lock=False):
     return root, ops, tg, owner
 
 
-def process_update(upd, state, ops, send, save_offset):
+def process_update(upd, state, ops, send, save_offset, edit=None, answer=None):
     """Handle one Telegram update. The offset is saved first, so a crash
     mid-command never replays it; timing uses the message's send time."""
     save_offset(upd["update_id"] + 1)
+    cq = upd.get("callback_query")
+    if cq:
+        if (cq.get("from") or {}).get("id") != state["owner_id"]:
+            return
+        msg = cq.get("message") or {}
+        chat, mid, data = (msg.get("chat") or {}).get("id"), msg.get("message_id"), cq.get("data", "")
+        slow = SLOW_BUTTONS.get(data) or SLOW_BUTTONS.get(data.partition(":")[0])
+        if answer:
+            answer(cq["id"])
+        if slow and edit:
+            edit(chat, mid, fmt.working_msg(slow))
+        reply = handle_callback(data, cq["from"]["id"], state, ops, time.time(),
+                                msg.get("date", time.time()))
+        if reply is not None:
+            (edit(chat, mid, reply) if edit else send(chat, reply))
+        return
     msg = upd.get("message") or {}
     uid = (msg.get("from") or {}).get("id")
     if uid != state["owner_id"]:
@@ -129,12 +265,14 @@ def process_update(upd, state, ops, send, save_offset):
 
 def serve():
     root, ops, tg, owner = _setup()
-    state = {"owner_id": owner, "env": root / ".env"}
+    state = {"owner_id": owner, "env": root / ".env", "notify_file": root / "bot" / "notify"}
     try:
         state["bot_username"] = tg.username()
         tg.set_commands(fmt.MENU)
     except Exception as exc:
         print(f"startup: couldn't reach Telegram: {exc}", file=sys.stderr, flush=True)
+    threading.Thread(target=_monitor_loop, args=(ops, state, lambda m: tg.send(owner, m)),
+                     daemon=True).start()
     offset_file = root / "bot" / "offset"
     try:
         offset = int(offset_file.read_text())
@@ -149,7 +287,7 @@ def serve():
     while True:
         for upd in tg.get_updates(offset):
             try:
-                process_update(upd, state, ops, tg.send, save_offset)
+                process_update(upd, state, ops, tg.send, save_offset, tg.edit, tg.answer)
             except Exception as exc:
                 print(f"error handling update: {exc}", file=sys.stderr, flush=True)
 

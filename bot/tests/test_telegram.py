@@ -59,6 +59,7 @@ class FakeTelegram(Telegram):
     def __init__(self, fail_texts=(), bad_html=()):
         super().__init__("token")
         self.sent = []
+        self.calls = []
         self.fail_texts = fail_texts
         self.bad_html = bad_html
 
@@ -68,6 +69,7 @@ class FakeTelegram(Telegram):
             raise OSError("network down")
         if params.get("parse_mode") == "HTML" and any(b in text for b in self.bad_html):
             raise urllib.error.HTTPError("u", 400, "Bad Request: can't parse entities", None, None)
+        self.calls.append((method, params))
         self.sent.append((params.get("parse_mode"), text))
         return {"ok": True}
 
@@ -84,6 +86,30 @@ class SendTest(unittest.TestCase):
         tg = FakeTelegram(bad_html=["<b>"])
         tg.send(1, Msg("<b>Status</b> ok"))
         self.assertEqual(tg.sent, [(None, "Status ok")])
+
+
+class ButtonsTest(unittest.TestCase):
+    def test_buttons_attach_to_last_part_only(self):
+        tg = FakeTelegram()
+        body = "\n".join("x" * 90 for _ in range(100))
+        tg.send(1, Msg("<b>h</b>", pre=body, buttons=[[("Refresh", "st:ref")]]))
+        marks = [p.get("reply_markup") for m, p in tg.calls if m == "sendMessage"]
+        self.assertTrue(all(m is None for m in marks[:-1]))
+        self.assertIn("st:ref", marks[-1])
+
+    def test_edit_replaces_text_and_buttons(self):
+        tg = FakeTelegram()
+        tg.edit(1, 42, Msg("<b>new</b>"))
+        method, params = tg.calls[-1]
+        self.assertEqual(method, "editMessageText")
+        self.assertEqual((params["chat_id"], params["message_id"]), (1, 42))
+        self.assertIn('"inline_keyboard": []', params["reply_markup"])
+
+    def test_poll_asks_for_button_presses(self):
+        tg = FakeTelegram()
+        tg._call = lambda m, p, t: tg.calls.append((m, p)) or {"result": []}
+        tg.get_updates(5, timeout=0)
+        self.assertIn("callback_query", tg.calls[0][1]["allowed_updates"])
 
 
 if __name__ == "__main__":

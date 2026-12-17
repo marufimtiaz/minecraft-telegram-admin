@@ -17,6 +17,9 @@ from .rcon import RconError
 from .versions import read_version, write_version
 
 FLUSH_TIMEOUT = 180  # "save-all flush" writes every loaded chunk; big worlds take a while
+BACKUP_RE = re.compile(r"world-\d{4}-\d{2}-\d{2}-\d{4}\.tar\.gz")
+NAME_RE = re.compile(r"[A-Za-z0-9_]{1,16}")
+EVENT_RE = re.compile(r"\]: ([A-Za-z0-9_]{1,16}) (joined|left) the game")
 PLAYERS_RE = re.compile(r"There are (\d+) of a max(?:imum)? of (\d+) players online:?\s*(.*)", re.S)
 
 
@@ -27,6 +30,13 @@ class BusyError(Exception):
 def subprocess_run(cmd):
     p = subprocess.run(cmd, capture_output=True, text=True)
     return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def check_name(name):
+    """Minecraft names are 1-16 letters, digits or _; anything else could smuggle RCON text."""
+    if not NAME_RE.fullmatch(name or ""):
+        raise ValueError(f"not a valid player name: {name!r}")
+    return name
 
 
 def parse_players(text):
@@ -94,7 +104,57 @@ class Ops:
         finally:
             f.close()
 
+    def is_busy(self):
+        try:
+            with self.exclusive():
+                return False
+        except BusyError:
+            return True
+
+    def _extract(self, backup):
+        """Unpack a backup tarball into data/world (which must not exist)."""
+        restore = self.world.with_name("world.restore")
+        shutil.rmtree(restore, ignore_errors=True)
+        restore.mkdir()
+        try:
+            with tarfile.open(backup) as tar:
+                if hasattr(tarfile, "data_filter"):  # Python >= 3.11.4
+                    tar.extractall(restore, filter="data")
+                else:
+                    tar.extractall(restore)
+            (restore / "world").rename(self.world)
+            restore.rmdir()
+        except Exception:
+            shutil.rmtree(restore, ignore_errors=True)
+            raise
+
     # ---- read-only -------------------------------------------------------
+
+    def players(self):
+        return parse_players(self.rcon("list"))
+
+    def health(self):
+        """(container state, healthcheck status) — ('missing', '') if there is no container."""
+        code, out = self.run(["docker", "inspect", "-f",
+                              "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}", "mc"])
+        if code != 0:
+            return "missing", ""
+        state, _, health = out.strip().partition("|")
+        return state, health
+
+    def load(self):
+        code, out = self.run(["docker", "stats", "--no-stream", "--format",
+                              "{{.CPUPerc}}|{{.MemUsage}}", "mc"])
+        cpu, _, mem = out.strip().partition("|") if code == 0 else ("?", "", "?")
+        disk = shutil.disk_usage(self.root)
+        world = sum(f.stat().st_size for f in self.world.rglob("*") if f.is_file()) if self.world.exists() else 0
+        return {"cpu": cpu or "?", "mem": mem or "?", "disk_free_gb": disk.free / 1e9,
+                "disk_total_gb": disk.total / 1e9, "world_mb": world / 1e6}
+
+    def player_events(self, since):
+        """[(joined|left, name)] from the server log since a unix timestamp."""
+        _, out = self.run(["docker", "logs", "--since", str(int(since)), "mc"])
+        return [(m.group(2), m.group(1)) for m in EVENT_RE.finditer(out)]
 
     def status(self):
         code, out = self.compose("ps", "--format", "{{.State}}|{{.Status}}", "mc")
@@ -150,6 +210,38 @@ class Ops:
                 raise
             finally:
                 self._rcon_quiet("save-on")
+
+    def kick(self, name, reason="Kicked by the admin"):
+        return self.rcon(f"kick {check_name(name)} {reason}")
+
+    def reset_password(self, name):
+        """Delete the player's EasyAuth registration so they can /register again."""
+        out = self.rcon(f"auth remove {check_name(name)}")
+        self._rcon_quiet(f"kick {name} Your password was reset. Rejoin and /register a new one.")
+        return out
+
+    def restore_backup(self, name):
+        """Archive the live world, put the named backup in its place, start."""
+        if not BACKUP_RE.fullmatch(name or "") or not (self.root / "backups" / name).is_file():
+            raise ValueError(f"no backup called {name!r}")
+        backup = self.root / "backups" / name
+        with self.exclusive():
+            code, out = self.compose("stop", "mc")
+            if code != 0:
+                raise RuntimeError(f"couldn't stop the server: {out}")
+            archived = self.root / "archive" / f"world-before-restore-{self._stamp()}"
+            if self.world.exists():
+                shutil.move(str(self.world), str(archived))
+            try:
+                self._extract(backup)
+            except Exception:
+                if archived.exists():  # put the live world back so the server still works
+                    shutil.move(str(archived), str(self.world))
+                self.compose("up", "-d")
+                raise
+            since = self._since()
+            self.compose("up", "-d")
+            return {"backup": backup, "archived": archived, "running": self.wait_ready(since)}
 
     def backups(self):
         return sorted((self.root / "backups").glob("world-*.tar.gz"))
@@ -218,19 +310,9 @@ class Ops:
             if self.world.exists():
                 shutil.move(str(self.world), str(failed))
                 res["failed_world"] = failed
-            restore = self.world.with_name("world.restore")
             try:
-                shutil.rmtree(restore, ignore_errors=True)
-                restore.mkdir()
-                with tarfile.open(backup) as tar:
-                    if hasattr(tarfile, "data_filter"):  # Python >= 3.11.4
-                        tar.extractall(restore, filter="data")
-                    else:
-                        tar.extractall(restore)
-                (restore / "world").rename(self.world)
-                restore.rmdir()
+                self._extract(backup)
             except Exception as e:
-                shutil.rmtree(restore, ignore_errors=True)
                 res.update(outcome="restore_failed", error=f"{type(e).__name__}: {e}", running=False)
                 return res
             since = self._since()

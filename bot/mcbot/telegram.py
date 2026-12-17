@@ -14,10 +14,17 @@ LIMIT = 4096  # Telegram counts message length in UTF-16 code units
 
 
 class Msg(NamedTuple):
-    """A reply: an HTML header, plus optional raw text shown as a code block."""
+    """A reply: an HTML header, optional raw text shown as a code block, and
+    optional inline buttons: rows of (label, callback_data)."""
 
     html: str
     pre: Optional[str] = None
+    buttons: Optional[list] = None
+
+
+def keyboard(buttons):
+    rows = [[{"text": t, "callback_data": d} for t, d in row] for row in (buttons or [])]
+    return json.dumps({"inline_keyboard": rows})
 
 
 def utf16_len(text):
@@ -82,7 +89,9 @@ class Telegram:
 
     def get_updates(self, offset, timeout=50):
         try:
-            res = self._call("getUpdates", {"offset": offset, "timeout": timeout}, timeout + 10)
+            params = {"offset": offset, "timeout": timeout,
+                      "allowed_updates": json.dumps(["message", "callback_query"])}
+            res = self._call("getUpdates", params, timeout + 10)
             return res.get("result", [])
         except (urllib.error.URLError, OSError, ValueError):
             time.sleep(5)
@@ -96,16 +105,35 @@ class Telegram:
         payload = json.dumps([{"command": c, "description": d} for c, d in commands])
         self._call("setMyCommands", {"commands": payload}, 15)
 
-    def _send_one(self, chat_id, text):
+    def _send_one(self, chat_id, text, buttons=None, method="sendMessage", extra=None):
         params = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
-                  "disable_web_page_preview": "true"}
+                  "disable_web_page_preview": "true", **(extra or {})}
+        if buttons is not None:
+            params["reply_markup"] = keyboard(buttons)
         try:
-            self._call("sendMessage", params, 30)
+            self._call(method, params, 30)
         except urllib.error.HTTPError as e:
             if e.code != 400:
                 raise
             # Formatting rejected: send the same words without formatting.
-            self._call("sendMessage", {"chat_id": chat_id, "text": visible(text)}, 30)
+            params.pop("parse_mode")
+            params["text"] = visible(text)
+            self._call(method, params, 30)
+
+    def edit(self, chat_id, message_id, msg):
+        """Replace a message's text and buttons (no buttons = remove them)."""
+        parts = render(msg)
+        self._send_one(chat_id, parts[0], msg.buttons or [], "editMessageText",
+                       {"message_id": message_id})
+        for part in parts[1:]:
+            self._send_one(chat_id, part)
+
+    def answer(self, callback_id, text=""):
+        """Stop the button's loading spinner; optional short toast."""
+        try:
+            self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text}, 15)
+        except Exception:
+            pass
 
     def send(self, chat_id, msg):
         if isinstance(msg, str):
@@ -114,7 +142,7 @@ class Telegram:
         failed = []
         for i, part in enumerate(parts, 1):
             try:
-                self._send_one(chat_id, part)
+                self._send_one(chat_id, part, msg.buttons if i == len(parts) else None)
             except Exception as e:
                 failed.append(i)
                 print(f"sendMessage failed for part {i}: {e}", file=sys.stderr, flush=True)

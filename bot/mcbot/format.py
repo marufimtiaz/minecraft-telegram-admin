@@ -8,12 +8,16 @@ SERVER = "203.0.113.10"
 
 # (command, menu description) — also fills Telegram's "/" menu.
 MENU = [
-    ("status", "Server state and who's online"),
+    ("status", "Server state, load and who's online"),
+    ("players", "Who's online, with kick / password reset"),
     ("logs", "Recent server log lines"),
     ("backup", "Back up the world now"),
+    ("backups", "List backups and restore one"),
     ("restart", "Restart the server"),
     ("update", "Move to the newest supported Minecraft"),
     ("resetworld", "Archive this world, start a new one"),
+    ("resetpass", "Reset a player's password"),
+    ("notify", "Join/leave pings on or off"),
     ("help", "All commands"),
 ]
 
@@ -41,12 +45,18 @@ def help_msg():
         f"Server {code(SERVER)}\n"
         "\n"
         "<b>Server</b>\n"
-        "/status — state and who's online\n"
+        "/status — state, load and who's online\n"
         "/logs <i>[n]</i> — last n log lines (default 30)\n"
         "/restart — restart the server\n"
+        "/notify <i>on|off</i> — join/leave pings\n"
+        "\n"
+        "<b>Players</b>\n"
+        "/players — who's online, with kick and password-reset buttons\n"
+        "/resetpass <i>name</i> — clear a forgotten password\n"
         "\n"
         "<b>World</b>\n"
         "/backup — back up the world now\n"
+        "/backups — list backups and restore one\n"
         "/resetworld — archive this world, start a new one\n"
         "\n"
         "<b>Version</b>\n"
@@ -86,7 +96,7 @@ def busy_msg():
 
 # ---- status / logs -----------------------------------------------------------
 
-def status_msg(st, version):
+def status_msg(st, version, load=None):
     if st["state"] == "running":
         head = "🟢 <b>Server online</b>"
     elif st["state"] == "unknown":
@@ -105,7 +115,13 @@ def status_msg(st, version):
         else:
             names = ", ".join(e(n) for n in p["names"])
             lines.append(f"\n👥 <b>{p['online']}/{p['max']}</b> online\n{names}")
-    return Msg("\n".join(lines))
+    if load:
+        lines.append(
+            f"\n<b>Load</b>\n"
+            f"CPU {e(load['cpu'])} · RAM {e(load['mem'])}\n"
+            f"World {load['world_mb']:.1f} MB · Disk {load['disk_free_gb']:.0f} GB free"
+        )
+    return Msg("\n".join(lines), buttons=[[("🔄 Refresh", "st"), ("👥 Players", "pl")]])
 
 
 def logs_msg(n, text):
@@ -141,7 +157,8 @@ def reset_prompt_msg(window):
         "The current world is archived (not deleted) and a brand-new one generates. "
         "Players keep their passwords.\n"
         "\n"
-        f"Send /confirm within <b>{window} s</b> to go ahead."
+        f"<i>Tap below or send /confirm within {window} s.</i>",
+        buttons=[[("🌱 Yes, new world", "rw:ok"), ("Cancel", "x")]],
     )
 
 
@@ -225,3 +242,106 @@ def weekly_failed_msg(exc):
     return Msg("⚠️ <b>Weekly backup failed</b>\nOld backups were kept.",
                pre=f"{type(exc).__name__}: {exc}")
 
+
+
+# ---- buttons: generic ---------------------------------------------------------
+
+def cancelled_msg():
+    return Msg("✖️ <i>Cancelled.</i>")
+
+
+def expired_msg():
+    return Msg("⌛ <b>Expired</b>\nThat confirmation is older than a minute. Start again.")
+
+
+# ---- players -----------------------------------------------------------------
+
+def players_msg(p):
+    if p is None:
+        return Msg("⚠️ <b>Couldn't get the player list</b>\nIs the server running? Try /status.")
+    if not p["names"]:
+        return Msg(f"👥 <b>Nobody online</b> (0/{p['max']})", buttons=[[("🔄 Refresh", "pl")]])
+    rows = [[(f"👢 Kick {n}", f"kick:{n}"), (f"🔑 Reset {n}'s password", f"rp:{n}")] for n in p["names"]]
+    rows.append([("🔄 Refresh", "pl")])
+    names = "\n".join(f"• {e(n)}" for n in p["names"])
+    return Msg(f"👥 <b>{p['online']}/{p['max']} online</b>\n{names}", buttons=rows)
+
+
+def kicked_msg(name):
+    return Msg(f"👢 Kicked <b>{e(name)}</b>.", buttons=[[("👥 Players", "pl")]])
+
+
+def resetpass_prompt_msg(name):
+    return Msg(
+        f"🔑 <b>Reset {e(name)}'s password?</b>\n"
+        "Their registration is removed and they're kicked if online. "
+        "Next time they join they <code>/register</code> a new password.",
+        buttons=[[("🔑 Yes, reset", f"rp!:{name}"), ("Cancel", "x")]],
+    )
+
+
+def resetpass_done_msg(name):
+    return Msg(f"🔑 <b>{e(name)}'s password was reset</b>\n"
+               "Tell them to rejoin and <code>/register</code> a new one.")
+
+
+# ---- backups / restore -------------------------------------------------------
+
+def backup_label(name):
+    """world-2026-12-20-0500.tar.gz -> 2026-12-20 05:00"""
+    stem = name.removeprefix("world-").removesuffix(".tar.gz")
+    return f"{stem[:10]} {stem[11:13]}:{stem[13:15]}" if len(stem) == 15 else stem
+
+
+def backups_msg(paths):
+    if not paths:
+        return Msg("💾 <b>No backups yet</b>\nSend /backup to make one.")
+    newest = sorted(paths, key=lambda p: p.name, reverse=True)[:8]
+    lines = [f"• {e(backup_label(p.name))} · {mb(p)}" for p in newest]
+    rows = [[(f"↩️ Restore {backup_label(p.name)}", f"rs:{p.name}")] for p in newest]
+    more = f"\n<i>…and {len(paths) - 8} older</i>" if len(paths) > 8 else ""
+    return Msg(f"💾 <b>{len(paths)} backup{'s' if len(paths) != 1 else ''}</b>\n"
+               + "\n".join(lines) + more, buttons=rows)
+
+
+def restore_prompt_msg(name):
+    return Msg(
+        f"↩️ <b>Restore the backup from {e(backup_label(name))}?</b>\n"
+        "The server restarts. The current world is archived first, not deleted.\n"
+        "\n<i>Confirm within 60 s.</i>",
+        buttons=[[("↩️ Yes, restore", f"rs!:{name}"), ("Cancel", "x")]],
+    )
+
+
+def restore_done_msg(res):
+    running = "and is running" if res["running"] else "but <b>hasn't come back up yet</b> (check /status)"
+    return Msg(
+        f"↩️ <b>Restored the backup from {e(backup_label(res['backup'].name))}</b>\n"
+        f"The server restarted {running}.\n"
+        f"Previous world archived as {code(res['archived'].name)}."
+    )
+
+
+# ---- monitor -----------------------------------------------------------------
+
+def down_alert_msg(state, health):
+    what = "unhealthy" if state == "running" else state
+    return Msg(
+        "🚨 <b>Server is down</b>\n"
+        f"Container state: <code>{e(what)}</code> for over a minute.",
+        buttons=[[("🔄 Restart", "act:restart"), ("📜 Logs", "act:logs")]],
+    )
+
+
+def recovered_msg():
+    return Msg("✅ <b>Server is back up</b>")
+
+
+def events_msg(events):
+    icon = {"joined": "🟢", "left": "⚪"}
+    return Msg("\n".join(f"{icon[k]} <b>{e(n)}</b> {k}" for k, n in events))
+
+
+def notify_msg(on):
+    return Msg(f"🔔 Join/leave pings are <b>{'on' if on else 'off'}</b>.\n"
+               f"<i>Send /notify {'off' if on else 'on'} to change.</i>")

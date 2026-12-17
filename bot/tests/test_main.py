@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from mcbot.main import handle, process_update, weekly
+from mcbot.main import handle, handle_callback, monitor_tick, process_update, weekly
 from mcbot.ops import BusyError
 from mcbot.telegram import render
 from mcbot.versions import UpgradeCheckError
@@ -42,7 +42,31 @@ class FakeOps:
                 "players": {"online": 1, "max": 20, "names": ["Alice"]}}
 
     def backups(self):
-        return [Path("a"), Path("b")]
+        return [Path("world-2026-12-20-0500.tar.gz"), Path("world-2026-12-13-0500.tar.gz")]
+
+    def players(self):
+        return {"online": 2, "max": 20, "names": ["Alice", "Bob"]}
+
+    def kick(self, name):
+        self.calls.append(("kick", name))
+
+    def reset_password(self, name):
+        self.calls.append(("reset_password", name))
+
+    def restore_backup(self, name):
+        self.calls.append(("restore", name))
+        return {"backup": Path(name), "archived": Path("world-before-restore-x"), "running": True}
+
+    def load(self):
+        return {"cpu": "3%", "mem": "1.2GiB / 4GiB", "disk_free_gb": 700.0,
+                "disk_total_gb": 788.0, "world_mb": 2.4}
+
+    def restart(self):
+        self.calls.append(("restart",))
+        return {"ok": True, "seconds": 9, "error": None, "logs": None}
+
+    def logs(self, n=30):
+        return "log line"
 
 
 def state(**kw):
@@ -160,6 +184,155 @@ class WeeklyTest(unittest.TestCase):
         self.assertEqual(ops.calls, [("backup",)])
         self.assertEqual(len(sent), 1)
         self.assertIn("disk full", sent[0].pre)
+
+
+def labels(msg):
+    return [d for row in (msg.buttons or []) for _, d in row]
+
+
+class ButtonsTest(unittest.TestCase):
+    def cb(self, data, ops, st=None, now=1000, sent_at=1000, user=OWNER):
+        return handle_callback(data, user, st or state(), ops, now=now, sent_at=sent_at)
+
+    def test_callback_from_stranger_does_nothing(self):
+        ops = FakeOps()
+        self.assertIsNone(self.cb("rw:ok", ops, user=999))
+        self.assertEqual(ops.calls, [])
+
+    def test_resetworld_offers_confirm_and_cancel_buttons(self):
+        reply = handle("/resetworld", OWNER, state(), FakeOps(), now=0)
+        self.assertEqual(labels(reply), ["rw:ok", "x"])
+
+    def test_reset_button_within_window_resets(self):
+        ops = FakeOps()
+        self.cb("rw:ok", ops, now=1030, sent_at=1000)
+        self.assertIn(("reset_world",), ops.calls)
+
+    def test_reset_button_after_window_expires(self):
+        ops = FakeOps()
+        reply = self.cb("rw:ok", ops, now=1061, sent_at=1000)
+        self.assertNotIn(("reset_world",), ops.calls)
+        self.assertIn("expired", reply.html.lower())
+
+    def test_status_has_refresh_button_and_load(self):
+        reply = handle("/status", OWNER, state(), FakeOps(), now=0)
+        self.assertIn("st", labels(reply))
+        self.assertIn("1.2GiB", reply.html)
+        self.assertIn("2.4 MB", reply.html)
+
+    def test_players_list_has_kick_and_reset_buttons(self):
+        reply = handle("/players", OWNER, state(), FakeOps(), now=0)
+        self.assertIn("kick:Alice", labels(reply))
+        self.assertIn("rp:Bob", labels(reply))
+
+    def test_kick_button_kicks(self):
+        ops = FakeOps()
+        self.cb("kick:Alice", ops)
+        self.assertIn(("kick", "Alice"), ops.calls)
+
+    def test_reset_password_asks_then_resets(self):
+        ops = FakeOps()
+        ask = self.cb("rp:Bob", ops)
+        self.assertIn("rp!:Bob", labels(ask))
+        self.assertEqual(ops.calls, [])
+        self.cb("rp!:Bob", ops, now=1010, sent_at=1000)
+        self.assertIn(("reset_password", "Bob"), ops.calls)
+
+    def test_resetpass_command(self):
+        ops = FakeOps()
+        reply = handle("/resetpass Bob", OWNER, state(), ops, now=0)
+        self.assertIn("rp!:Bob", labels(reply))
+
+    def test_backups_list_offers_restore_buttons(self):
+        reply = handle("/backups", OWNER, state(), FakeOps(), now=0)
+        self.assertIn("rs:world-2026-12-20-0500.tar.gz", labels(reply))
+
+    def test_restore_asks_then_restores(self):
+        ops = FakeOps()
+        ask = self.cb("rs:world-2026-12-20-0500.tar.gz", ops)
+        self.assertIn("rs!:world-2026-12-20-0500.tar.gz", labels(ask))
+        self.assertEqual(ops.calls, [])
+        self.cb("rs!:world-2026-12-20-0500.tar.gz", ops, now=1010, sent_at=1000)
+        self.assertIn(("restore", "world-2026-12-20-0500.tar.gz"), ops.calls)
+
+    def test_restore_command_asks_first(self):
+        ops = FakeOps()
+        reply = handle("/restore world-2026-12-20-0500.tar.gz", OWNER, state(), ops, now=0)
+        self.assertIn("rs!:world-2026-12-20-0500.tar.gz", labels(reply))
+        self.assertEqual(ops.calls, [])
+
+    def test_cancel_button(self):
+        reply = self.cb("x", FakeOps())
+        self.assertIn("Cancelled", reply.html)
+
+    def test_alert_restart_button(self):
+        ops = FakeOps()
+        self.cb("act:restart", ops)
+        self.assertIn(("restart",), ops.calls)
+
+    def test_notify_toggle_persists(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            st = state(notify_file=Path(d) / "notify")
+            handle("/notify off", OWNER, st, FakeOps(), now=0)
+            self.assertEqual((Path(d) / "notify").read_text(), "off")
+            reply = handle("/notify", OWNER, st, FakeOps(), now=0)
+            self.assertIn("off", reply.html)
+
+
+class MonitorOps(FakeOps):
+    def __init__(self, healths, events=(), busy=False):
+        super().__init__()
+        self.healths = list(healths)
+        self.events = list(events)
+        self.busy = busy
+
+    def is_busy(self):
+        return self.busy
+
+    def health(self):
+        return self.healths.pop(0)
+
+    def player_events(self, since):
+        out, self.events = self.events, []
+        return out
+
+
+class MonitorTest(unittest.TestCase):
+    def ticks(self, ops, n, events_on=False):
+        mon, sent = {}, []
+        for i in range(n):
+            monitor_tick(ops, mon, sent.append, now=1000 + i * 30, events_on=events_on)
+        return sent
+
+    def test_one_bad_check_is_not_an_alert(self):
+        sent = self.ticks(MonitorOps([("restarting", ""), ("running", "healthy")]), 2)
+        self.assertEqual(sent, [])
+
+    def test_down_alert_once_then_recovery(self):
+        healths = [("exited", "")] * 4 + [("running", "healthy")]
+        sent = self.ticks(MonitorOps(healths), 5)
+        self.assertEqual(len(sent), 2)
+        self.assertIn("down", sent[0].html.lower())
+        self.assertIn("act:restart", labels(sent[0]))
+        self.assertIn("back", sent[1].html.lower())
+
+    def test_unhealthy_counts_as_down(self):
+        sent = self.ticks(MonitorOps([("running", "unhealthy")] * 3), 3)
+        self.assertEqual(len(sent), 1)
+
+    def test_no_alerts_during_planned_operations(self):
+        sent = self.ticks(MonitorOps([("exited", "")] * 5, busy=True), 5)
+        self.assertEqual(sent, [])
+
+    def test_join_leave_pings_only_when_enabled(self):
+        evts = [("joined", "Alice"), ("left", "Bob")]
+        on = self.ticks(MonitorOps([("running", "healthy")], events=evts), 1, events_on=True)
+        self.assertEqual(len(on), 1)
+        self.assertIn("Alice", on[0].html)
+        self.assertIn("Bob", on[0].html)
+        off = self.ticks(MonitorOps([("running", "healthy")], events=evts), 1, events_on=False)
+        self.assertEqual(off, [])
 
 
 def upd(uid_, text, date, update_id=1):

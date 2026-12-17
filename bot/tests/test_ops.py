@@ -254,5 +254,83 @@ class OpsTest(unittest.TestCase):
         self._touch(self.root / "data/world/region/r.0.0.mca", 3000)
         self.assertTrue(ops.needs_backup())
 
+    # ---- restore / players / load / monitor ----
+
+    def test_restore_archives_live_world_then_restores_backup(self):
+        run = FakeRun({"logs": "Done (1.0s)!"})
+        ops = make(self.root, run=run)
+        backup = ops.backup()
+        (self.root / "data/world/level.dat").write_text("w2")
+        res = ops.restore_backup(backup.name)
+        self.assertTrue(res["running"])
+        self.assertEqual((self.root / "data/world/level.dat").read_text(), "w1")
+        kept = res["archived"]
+        self.assertEqual((kept / "level.dat").read_text(), "w2")
+        self.assertTrue(kept.name.startswith("world-before-restore-"))
+        self.assertEqual([c[4] for c in run.calls if c[4] in ("stop", "up")], ["stop", "up"])
+
+    def test_restore_rejects_unknown_or_unsafe_names(self):
+        ops = make(self.root)
+        for bad in ("world-2026-12-20-0500.tar.gz", "../secrets/x", "x.tar.gz"):
+            with self.assertRaises(ValueError):
+                ops.restore_backup(bad)
+        self.assertTrue((self.root / "data/world/level.dat").exists())
+
+    def test_players_parsed_from_list(self):
+        rcon = FakeRcon({"list": "There are 2 of a max of 20 players online: Alice, Bob_2"})
+        self.assertEqual(make(self.root, rcon=rcon).players()["names"], ["Alice", "Bob_2"])
+
+    def test_resetpass_removes_registration_and_kicks(self):
+        rcon = FakeRcon()
+        make(self.root, rcon=rcon).reset_password("Alice")
+        self.assertEqual(rcon.calls[0], "auth remove Alice")
+        self.assertTrue(rcon.calls[1].startswith("kick Alice"))
+
+    def test_player_names_are_validated(self):
+        rcon = FakeRcon()
+        ops = make(self.root, rcon=rcon)
+        for bad in ("Al ice", "x;stop", "a" * 17, ""):
+            with self.assertRaises(ValueError):
+                ops.reset_password(bad)
+            with self.assertRaises(ValueError):
+                ops.kick(bad)
+        self.assertEqual(rcon.calls, [])
+
+    def test_load_parses_docker_stats(self):
+        run = FakeRun({"": "unused"})
+        ops = make(self.root, run=run)
+        ops.run = lambda cmd: (0, "3.25%|1.2GiB / 4GiB") if cmd[:2] == ["docker", "stats"] else (0, "")
+        load = ops.load()
+        self.assertEqual((load["cpu"], load["mem"]), ("3.25%", "1.2GiB / 4GiB"))
+        self.assertGreater(load["disk_free_gb"], 0)
+        self.assertGreater(load["world_mb"], 0)
+
+    def test_health_reads_state_and_healthcheck(self):
+        ops = make(self.root)
+        ops.run = lambda cmd: (0, "running|unhealthy") if cmd[:2] == ["docker", "inspect"] else (0, "")
+        self.assertEqual(ops.health(), ("running", "unhealthy"))
+        ops.run = lambda cmd: (1, "Error: No such object: mc")
+        self.assertEqual(ops.health(), ("missing", ""))
+
+    def test_player_events_from_logs(self):
+        log = ("[10:00:01] [Server thread/INFO]: Alice joined the game\n"
+               "[10:00:02] [Server thread/INFO]: <Alice> hi\n"
+               "[10:05:00] [Server thread/INFO]: Bob_2 left the game\n")
+        ops = make(self.root)
+        ops.run = lambda cmd: (0, log)
+        self.assertEqual(ops.player_events(since=123), [("joined", "Alice"), ("left", "Bob_2")])
+
+    def test_is_busy_while_an_operation_runs(self):
+        ops = make(self.root)
+        other = make_other(self.root)
+        self.assertFalse(ops.is_busy())
+        with other.exclusive():
+            self.assertTrue(ops.is_busy())
+
+
+def make_other(root):
+    return Ops(root, FakeRcon(), run=FakeRun(), now=lambda: FIXED, sleep=lambda s: None)
+
+
 if __name__ == "__main__":
     unittest.main()
