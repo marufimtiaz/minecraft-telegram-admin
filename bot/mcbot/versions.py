@@ -19,6 +19,10 @@ MODS = [
 ]
 
 
+class UpgradeCheckError(Exception):
+    """Mojang or Modrinth could not be reached or answered with nonsense."""
+
+
 def http_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": "office-minecraft-bot"})
     with urllib.request.urlopen(req, timeout=15) as r:
@@ -49,7 +53,9 @@ def _mod_supports(slug, allow_alpha, game_version, fetch):
 
 
 def find_upgrade(current, fetch=http_json):
-    """Newest Mojang release newer than `current` that every mod supports, else None."""
+    """Newest Mojang release newer than `current` that every mod supports, else None.
+
+    Raises UpgradeCheckError when Mojang or Modrinth can't be checked."""
     try:
         releases = [v["id"] for v in fetch(MANIFEST)["versions"] if v["type"] == "release"]
         if current not in releases:
@@ -58,5 +64,5 @@ def find_upgrade(current, fetch=http_json):
             if all(_mod_supports(s, a, candidate, fetch) for s, a in MODS):
                 return candidate
         return None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise UpgradeCheckError(f"{type(e).__name__}: {e}") from e

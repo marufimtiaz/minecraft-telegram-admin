@@ -7,7 +7,7 @@ from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
-from mcbot.ops import Ops
+from mcbot.ops import BusyError, Ops
 
 
 class FakeRun:
@@ -28,12 +28,15 @@ class FakeRun:
 
 
 class FakeRcon:
-    def __init__(self):
+    def __init__(self, replies=None):
         self.calls = []
+        self.kwargs = {}
+        self.replies = replies or {}
 
-    def __call__(self, cmd):
+    def __call__(self, cmd, **kw):
         self.calls.append(cmd)
-        return "ok"
+        self.kwargs[cmd] = kw
+        return self.replies.get(cmd, "ok")
 
 
 FIXED = datetime(2026, 12, 20, 5, 0)
@@ -123,19 +126,20 @@ class OpsTest(unittest.TestCase):
 
     def test_update_success_writes_new_version(self):
         ops, env, _ = self._update_setup([True])
-        ok, msg = ops.update("26.5", env)
-        self.assertTrue(ok)
+        res = ops.update("26.5", env)
+        self.assertTrue(res["ok"])
+        self.assertEqual((res["old"], res["target"], res["outcome"]), ("26.4", "26.5", "updated"))
         self.assertEqual(env.read_text(), "VERSION=26.5\n")
-        self.assertIn("26.5", msg)
         self.assertEqual(len(list((self.root / "backups").glob("world-*.tar.gz"))), 1)
 
     def test_update_failure_restores_version_and_world(self):
         ops, env, world = self._update_setup([False, True])
-        ok, msg = ops.update("26.5", env)
-        self.assertFalse(ok)
+        res = ops.update("26.5", env)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["outcome"], "rolled_back")
+        self.assertTrue(res["running"])
         self.assertEqual(env.read_text(), "VERSION=26.4\n")
         self.assertEqual((world / "level.dat").read_text(), "w1")
-        self.assertIn("26.4", msg)
 
 
     def test_backup_failure_leaves_no_partial_file(self):
@@ -148,10 +152,11 @@ class OpsTest(unittest.TestCase):
     def test_update_rollback_aborts_if_stop_fails(self):
         ops, env, world = self._update_setup([False])
         ops.run.fail_on = "stop"
-        ok, msg = ops.update("26.5", env)
-        self.assertFalse(ok)
+        res = ops.update("26.5", env)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["outcome"], "stop_failed")
         self.assertTrue(world.exists())  # nothing deleted while server may still run
-        self.assertIn("world-2026-12-20-0500.tar.gz", msg)
+        self.assertEqual(res["backup"].name, "world-2026-12-20-0500.tar.gz")
 
     def test_update_rollback_keeps_failed_world_when_restore_fails(self):
         ops, env, world = self._update_setup([False])
@@ -163,12 +168,69 @@ class OpsTest(unittest.TestCase):
             return real_on_up()
 
         ops.run.outputs["up -d"] = corrupt_backup_then_up
-        ok, msg = ops.update("26.5", env)
-        self.assertFalse(ok)
-        self.assertIn("world-2026-12-20-0500.tar.gz", msg)
+        res = ops.update("26.5", env)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["outcome"], "restore_failed")
+        self.assertEqual(res["backup"].name, "world-2026-12-20-0500.tar.gz")
         failed = list((self.root / "archive").glob("world-failed-*"))
         self.assertEqual(len(failed), 1)
         self.assertEqual((failed[0] / "level.dat").read_text(), "upgraded")
+
+
+    def test_status_running_with_players(self):
+        run = FakeRun({"ps": "running|Up 3 hours (healthy)"})
+        rcon = FakeRcon({"list": "There are 2 of a max of 20 players online: Alice, Bob"})
+        st = make(self.root, run=run, rcon=rcon).status()
+        self.assertEqual(st["state"], "running")
+        self.assertEqual(st["detail"], "Up 3 hours (healthy)")
+        self.assertEqual(st["players"], {"online": 2, "max": 20, "names": ["Alice", "Bob"]})
+
+    def test_status_stopped(self):
+        st = make(self.root, run=FakeRun({"ps": ""})).status()
+        self.assertEqual(st["state"], "stopped")
+
+    def test_status_docker_error_is_not_shown_as_state(self):
+        st = make(self.root, run=FakeRun(fail_on="ps")).status()
+        self.assertEqual(st["state"], "unknown")
+        self.assertEqual(st["error"], "boom")
+
+    def test_flush_uses_long_timeout(self):
+        rcon = FakeRcon()
+        make(self.root, rcon=rcon).backup()
+        self.assertGreaterEqual(rcon.kwargs["save-all flush"].get("timeout", 0), 120)
+
+    def test_update_refuses_without_version_line(self):
+        ops = make(self.root)
+        env = self.root / ".env"
+        env.write_text("FOO=1\n")
+        res = ops.update("26.5", env)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["outcome"], "no_version")
+        self.assertEqual(env.read_text(), "FOO=1\n")
+        self.assertEqual(list((self.root / "backups").iterdir()), [])
+
+    def test_second_operation_is_refused_while_one_runs(self):
+        ops = make(self.root)
+        other = Ops(self.root, FakeRcon(), run=FakeRun(), now=lambda: FIXED, sleep=lambda s: None)
+        with other.exclusive():
+            with self.assertRaises(BusyError):
+                ops.backup()
+            with self.assertRaises(BusyError):
+                ops.reset_world()
+
+    def test_weekly_style_ops_waits_for_lock(self):
+        import threading
+        holder = make(self.root)
+        waiter = Ops(self.root, FakeRcon(), run=FakeRun(), now=lambda: FIXED,
+                     sleep=lambda s: None, wait_for_lock=True)
+        got = []
+        with holder.exclusive():
+            t = threading.Thread(target=lambda: got.append(waiter.backup()))
+            t.start()
+            time.sleep(0.2)
+            self.assertEqual(got, [])  # still waiting
+        t.join(5)
+        self.assertEqual(len(got), 1)
 
 
 if __name__ == "__main__":

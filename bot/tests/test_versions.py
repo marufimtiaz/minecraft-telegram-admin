@@ -4,7 +4,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
-from mcbot.versions import find_upgrade, read_version, write_version
+from mcbot.versions import UpgradeCheckError, find_upgrade, read_version, write_version
 
 MANIFEST = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
 
@@ -55,11 +55,12 @@ class VersionsTest(unittest.TestCase):
         sup = {m: {"26.5-rc-1": "release"} for m in ALL}
         self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG)))
 
-    def test_network_error_returns_none(self):
+    def test_network_error_raises_check_error(self):
         def boom(url):
             raise OSError("offline")
 
-        self.assertIsNone(find_upgrade("26.4", boom))
+        with self.assertRaises(UpgradeCheckError):
+            find_upgrade("26.4", boom)
 
     def test_no_upgrade_when_already_newest(self):
         sup = {m: {"26.4.1": "release"} for m in ALL}

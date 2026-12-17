@@ -2,6 +2,9 @@ import unittest
 from pathlib import Path
 
 from mcbot.main import handle, process_update, weekly
+from mcbot.ops import BusyError
+from mcbot.telegram import render
+from mcbot.versions import UpgradeCheckError
 
 OWNER = 111
 
@@ -31,11 +34,18 @@ class FakeOps:
 
     def status(self):
         self.calls.append(("status",))
-        return "running"
+        return {"state": "running", "detail": "Up 1 hour", "error": None,
+                "players": {"online": 1, "max": 20, "names": ["Alice"]}}
+
+    def backups(self):
+        return [Path("a"), Path("b")]
 
 
-def state():
-    return {"owner_id": OWNER, "env": Path("/nonexistent/.env")}
+def state(**kw):
+    st = {"owner_id": OWNER, "env": Path("/nonexistent/.env"), "bot_username": "mc_bot",
+          "version": lambda env: "26.4"}
+    st.update(kw)
+    return st
 
 
 class HandleTest(unittest.TestCase):
@@ -49,12 +59,13 @@ class HandleTest(unittest.TestCase):
         ops = FakeOps()
         reply = handle("/time set day", OWNER, state(), ops, now=0)
         self.assertEqual(ops.calls, [("rcon", "time set day")])
-        self.assertEqual(reply, "Set the time to 1000")
+        self.assertEqual(reply.pre, "Set the time to 1000")
+        self.assertIn("/time set day", reply.html)
 
     def test_resetworld_requires_confirm(self):
         ops, st = FakeOps(), state()
         reply = handle("/resetworld", OWNER, st, ops, now=100)
-        self.assertIn("/confirm", reply)
+        self.assertIn("/confirm", reply.html)
         self.assertEqual(ops.calls, [])
         handle("/confirm", OWNER, st, ops, now=150)
         self.assertEqual(ops.calls, [("reset_world",)])
@@ -76,7 +87,36 @@ class HandleTest(unittest.TestCase):
         ops = FakeOps()
         ops.status = lambda: (_ for _ in ()).throw(RuntimeError("docker gone"))
         reply = handle("/status", OWNER, state(), ops, now=0)
-        self.assertIn("docker gone", reply)
+        self.assertIn("docker gone", reply.html)
+
+    def test_busy_reply_when_another_operation_runs(self):
+        ops = FakeOps()
+        ops.backup = lambda: (_ for _ in ()).throw(BusyError("x"))
+        reply = handle("/backup", OWNER, state(), ops, now=0)
+        self.assertIn("Busy", reply.html)
+
+    def test_update_check_failure_is_not_reported_as_up_to_date(self):
+        def boom(cur):
+            raise UpgradeCheckError("offline")
+
+        ops = FakeOps()
+        st = state(find=boom, version=lambda env: "26.4")
+        reply = handle("/update", OWNER, st, ops, now=0)
+        self.assertIn("Couldn't check", reply.html)
+        self.assertNotIn("Up to date", reply.html)
+
+    def test_command_for_another_bot_is_ignored(self):
+        ops = FakeOps()
+        self.assertIsNone(handle("/status@OtherBot", OWNER, state(), ops, now=0))
+        self.assertEqual(ops.calls, [])
+        reply = handle("/status@mc_bot", OWNER, state(), ops, now=0)
+        self.assertIn("online", reply.html)
+
+    def test_status_lists_players(self):
+        reply = handle("/status", OWNER, state(version=lambda env: "26.4"), FakeOps(), now=0)
+        self.assertIn("1/20", reply.html)
+        self.assertIn("Alice", reply.html)
+        self.assertIn("26.4", reply.html)
 
 
 class WeeklyTest(unittest.TestCase):
@@ -90,8 +130,8 @@ class WeeklyTest(unittest.TestCase):
         sent = self.run_weekly(ops, lambda cur: "26.5")
         self.assertEqual(ops.calls, [("backup",), ("prune", 30)])
         self.assertEqual(len(sent), 1)
-        self.assertIn("26.5", sent[0])
-        self.assertIn("/update", sent[0])
+        self.assertIn("26.5", sent[0].html)
+        self.assertIn("/update", sent[0].html)
         self.assertEqual(self.run_weekly(FakeOps(), lambda cur: None), [])
 
     def test_weekly_backup_still_runs_when_version_check_fails(self):
@@ -109,7 +149,7 @@ class WeeklyTest(unittest.TestCase):
         sent = self.run_weekly(ops, lambda cur: None)
         self.assertEqual(ops.calls, [("backup",)])
         self.assertEqual(len(sent), 1)
-        self.assertIn("disk full", sent[0])
+        self.assertIn("disk full", sent[0].pre)
 
 
 def upd(uid_, text, date, update_id=1):
@@ -131,7 +171,8 @@ class ProcessUpdateTest(unittest.TestCase):
         ops = FakeOps()
         ops.rcon = lambda cmd: ""
         events = self.run_updates(ops, [upd(OWNER, "/say hi", 100)])
-        self.assertIn(("send", OWNER, "(no output)"), events)
+        sent = [render(m) for kind, _, m in [e for e in events if e[0] == "send"]]
+        self.assertTrue(any("(no output)" in part for parts in sent for part in parts))
 
     def test_non_owner_gets_nothing_but_offset_advances(self):
         events = self.run_updates(FakeOps(), [upd(999, "/status", 100, update_id=7)])
@@ -140,7 +181,8 @@ class ProcessUpdateTest(unittest.TestCase):
     def test_offset_saved_before_command_runs(self):
         ops = FakeOps()
         order = []
-        ops.status = lambda: order.append("ran") or "running"
+        real = ops.status
+        ops.status = lambda: order.append("ran") or real()
         st = state()
         process_update(upd(OWNER, "/status", 100, update_id=4), st, ops,
                        send=lambda c, t: None, save_offset=lambda off: order.append(("offset", off)))

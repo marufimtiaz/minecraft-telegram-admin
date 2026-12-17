@@ -1,5 +1,11 @@
-"""Server actions: status, restart, logs, backup, prune, reset, update."""
+"""Server actions: status, restart, logs, backup, prune, reset, update.
 
+Every action returns plain facts (paths, dicts); mcbot.format turns them into messages.
+"""
+
+import contextlib
+import fcntl
+import re
 import shutil
 import subprocess
 import tarfile
@@ -10,19 +16,38 @@ from pathlib import Path
 from .rcon import RconError
 from .versions import read_version, write_version
 
+FLUSH_TIMEOUT = 180  # "save-all flush" writes every loaded chunk; big worlds take a while
+PLAYERS_RE = re.compile(r"There are (\d+) of a max(?:imum)? of (\d+) players online:?\s*(.*)", re.S)
+
+
+class BusyError(Exception):
+    """Another backup, restart, reset or update is already running."""
+
 
 def subprocess_run(cmd):
     p = subprocess.run(cmd, capture_output=True, text=True)
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+def parse_players(text):
+    m = PLAYERS_RE.search(text or "")
+    if not m:
+        return None
+    names = [n.strip() for n in m.group(3).split(",") if n.strip()]
+    return {"online": int(m.group(1)), "max": int(m.group(2)), "names": names}
+
+
 class Ops:
-    def __init__(self, root, rcon, run=subprocess_run, now=datetime.now, sleep=time.sleep):
+    def __init__(self, root, rcon, run=subprocess_run, now=datetime.now, sleep=time.sleep,
+                 wait_for_lock=False):
         self.root = Path(root)
         self.rcon = rcon
         self.run = run
         self.now = now
         self.sleep = sleep
+        self.wait_for_lock = wait_for_lock
+        self._lock_depth = 0
+        self._lock_file = None
 
     @property
     def world(self):
@@ -34,16 +59,56 @@ class Ops:
     def _stamp(self):
         return self.now().strftime("%Y-%m-%d-%H%M")
 
-    def _rcon_quiet(self, cmd):
+    def _since(self):
+        return self.now().astimezone().isoformat(timespec="seconds")
+
+    def _rcon_quiet(self, cmd, **kw):
         try:
-            return self.rcon(cmd)
+            return self.rcon(cmd, **kw)
         except RconError:
             return None
 
+    @contextlib.contextmanager
+    def exclusive(self):
+        """One server-changing action at a time, across the bot and the weekly job."""
+        if self._lock_depth:
+            self._lock_depth += 1
+            try:
+                yield
+            finally:
+                self._lock_depth -= 1
+            return
+        f = open(self.root / ".ops.lock", "w")
+        try:
+            flags = fcntl.LOCK_EX | (0 if self.wait_for_lock else fcntl.LOCK_NB)
+            try:
+                fcntl.flock(f, flags)
+            except BlockingIOError:
+                raise BusyError("another backup, restart, reset or update is running") from None
+            self._lock_depth = 1
+            try:
+                yield
+            finally:
+                self._lock_depth = 0
+                fcntl.flock(f, fcntl.LOCK_UN)
+        finally:
+            f.close()
+
+    # ---- read-only -------------------------------------------------------
+
     def status(self):
-        _, state = self.compose("ps", "--format", "{{.State}} ({{.Status}})", "mc")
-        players = self._rcon_quiet("list") or "(RCON not reachable)"
-        return f"Container: {state or 'not running'}\n{players}"
+        code, out = self.compose("ps", "--format", "{{.State}}|{{.Status}}", "mc")
+        if code != 0:
+            return {"state": "unknown", "detail": "", "players": None, "error": out}
+        if not out.strip():
+            return {"state": "stopped", "detail": "", "players": None, "error": None}
+        state, _, detail = out.strip().splitlines()[0].partition("|")
+        players = parse_players(self._rcon_quiet("list")) if state == "running" else None
+        return {"state": state, "detail": detail, "players": players, "error": None}
+
+    def logs(self, lines=30):
+        _, out = self.compose("logs", "--no-log-prefix", "--tail", str(lines), "mc")
+        return out
 
     def wait_ready(self, since, timeout=300, interval=5):
         deadline = time.monotonic() + timeout
@@ -55,43 +120,44 @@ class Ops:
                 return False
             self.sleep(interval)
 
-    def _since(self):
-        return self.now().astimezone().isoformat(timespec="seconds")
+    # ---- actions -----------------------------------------------------------
 
     def restart(self):
-        since = self._since()
-        code, out = self.compose("restart", "mc")
-        if code != 0:
-            return f"❌ restart failed:\n{out}"
-        if self.wait_ready(since):
-            return "✅ Server restarted."
-        return "❌ Server did not finish starting within 5 minutes.\n" + self.logs(20)
-
-    def logs(self, lines=30):
-        _, out = self.compose("logs", "--no-log-prefix", "--tail", str(lines), "mc")
-        return out
+        with self.exclusive():
+            started = time.monotonic()
+            since = self._since()
+            code, out = self.compose("restart", "mc")
+            if code != 0:
+                return {"ok": False, "seconds": 0, "error": out, "logs": None}
+            ok = self.wait_ready(since)
+            return {"ok": ok, "seconds": round(time.monotonic() - started),
+                    "error": None, "logs": None if ok else self.logs(20)}
 
     def backup(self):
         """Archive data/world into backups/; pauses autosave while copying."""
-        self._rcon_quiet("save-off")
-        self._rcon_quiet("save-all flush")
-        path = self.root / "backups" / f"world-{self._stamp()}.tar.gz"
-        part = path.with_name(path.name + ".part")
-        try:
-            with tarfile.open(part, "w:gz") as tar:
-                tar.add(self.world, arcname="world")
-            part.rename(path)
-            return path
-        except BaseException:
-            part.unlink(missing_ok=True)
-            raise
-        finally:
-            self._rcon_quiet("save-on")
+        with self.exclusive():
+            self._rcon_quiet("save-off")
+            self._rcon_quiet("save-all flush", timeout=FLUSH_TIMEOUT)
+            path = self.root / "backups" / f"world-{self._stamp()}.tar.gz"
+            part = path.with_name(path.name + ".part")
+            try:
+                with tarfile.open(part, "w:gz") as tar:
+                    tar.add(self.world, arcname="world")
+                part.rename(path)
+                return path
+            except BaseException:
+                part.unlink(missing_ok=True)
+                raise
+            finally:
+                self._rcon_quiet("save-on")
+
+    def backups(self):
+        return sorted((self.root / "backups").glob("world-*.tar.gz"))
 
     def prune_backups(self, days=30):
         cutoff = self.now().timestamp() - days * 86400
         removed = 0
-        for f in (self.root / "backups").glob("world-*.tar.gz"):
+        for f in self.backups():
             if f.stat().st_mtime < cutoff:
                 f.unlink()
                 removed += 1
@@ -99,56 +165,61 @@ class Ops:
 
     def reset_world(self):
         """Stop, move the world into archive/, start (a fresh world generates)."""
-        self.compose("stop", "mc")
-        dest = self.root / "archive" / f"world-{self._stamp()}"
-        if self.world.exists():
-            shutil.move(str(self.world), str(dest))
-        self.compose("up", "-d")
-        return dest
+        with self.exclusive():
+            self.compose("stop", "mc")
+            dest = self.root / "archive" / f"world-{self._stamp()}"
+            if self.world.exists():
+                shutil.move(str(self.world), str(dest))
+            self.compose("up", "-d")
+            return dest
 
     def update(self, target, env):
-        """Back up, switch to `target`, start; on failure roll back version and world."""
-        old = read_version(env)
-        backup = self.backup()
-        write_version(env, target)
-        since = self._since()
-        self.compose("up", "-d")
-        if self.wait_ready(since):
-            return True, f"✅ Updated {old} → {target}. Backup: {backup.name}"
-        failure_logs = self.logs(20)
-        write_version(env, old)
-        code, out = self.compose("stop", "mc")
-        if code != 0:
-            return False, (
-                f"❌ {target} did not start, and stopping the server for rollback failed:\n{out}\n"
-                f"The world was NOT touched. .env is back on {old}. "
-                f"Pre-update backup: {backup.name}. Try /restart."
-            )
-        failed = self.root / "archive" / f"world-failed-{self._stamp()}"
-        if self.world.exists():
-            shutil.move(str(self.world), str(failed))
-        restore = self.world.with_name("world.restore")
-        try:
-            shutil.rmtree(restore, ignore_errors=True)
-            restore.mkdir()
-            with tarfile.open(backup) as tar:
-                if hasattr(tarfile, "data_filter"):  # Python >= 3.11.4
-                    tar.extractall(restore, filter="data")
-                else:
-                    tar.extractall(restore)
-            (restore / "world").rename(self.world)
-            restore.rmdir()
-        except Exception as e:
-            shutil.rmtree(restore, ignore_errors=True)
-            return False, (
-                f"❌ {target} did not start, and restoring {backup.name} failed: {e}\n"
-                f"The server is stopped. The world {target} touched is kept as {failed.name}; "
-                f"the pre-update backup is {backup.name}. .env is back on {old}."
-            )
-        since = self._since()
-        self.compose("up", "-d")
-        back = "and it is running again" if self.wait_ready(since) else "but it has NOT come back up yet"
-        return False, (
-            f"❌ {target} did not start. Rolled back to {old} and restored the world "
-            f"from {backup.name}, {back}.\n\nLast log lines from {target}:\n{failure_logs}"
-        )
+        """Back up, switch to `target`, start; on failure roll back version and world.
+
+        Returns a dict: ok, outcome (updated | no_version | stop_failed |
+        restore_failed | rolled_back), old, target, backup, failed_world,
+        running, logs, error.
+        """
+        with self.exclusive():
+            old = read_version(env)
+            res = {"ok": False, "outcome": None, "old": old, "target": target, "backup": None,
+                   "failed_world": None, "running": None, "logs": None, "error": None}
+            if not old:
+                res["outcome"] = "no_version"
+                return res
+            res["backup"] = backup = self.backup()
+            write_version(env, target)
+            since = self._since()
+            self.compose("up", "-d")
+            if self.wait_ready(since):
+                res.update(ok=True, outcome="updated", running=True)
+                return res
+            res["logs"] = self.logs(20)
+            write_version(env, old)
+            code, out = self.compose("stop", "mc")
+            if code != 0:
+                res.update(outcome="stop_failed", error=out)
+                return res
+            failed = self.root / "archive" / f"world-failed-{self._stamp()}"
+            if self.world.exists():
+                shutil.move(str(self.world), str(failed))
+                res["failed_world"] = failed
+            restore = self.world.with_name("world.restore")
+            try:
+                shutil.rmtree(restore, ignore_errors=True)
+                restore.mkdir()
+                with tarfile.open(backup) as tar:
+                    if hasattr(tarfile, "data_filter"):  # Python >= 3.11.4
+                        tar.extractall(restore, filter="data")
+                    else:
+                        tar.extractall(restore)
+                (restore / "world").rename(self.world)
+                restore.rmdir()
+            except Exception as e:
+                shutil.rmtree(restore, ignore_errors=True)
+                res.update(outcome="restore_failed", error=f"{type(e).__name__}: {e}", running=False)
+                return res
+            since = self._since()
+            self.compose("up", "-d")
+            res.update(outcome="rolled_back", running=self.wait_ready(since))
+            return res
