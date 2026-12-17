@@ -11,7 +11,7 @@ SERVER = "203.0.113.10"
 # (command, menu description) — also fills Telegram's "/" menu.
 MENU = [
     ("status", "Server state, load and who's online"),
-    ("dashboard", "Pinned live status card"),
+    ("panel", "Open the control panel"),
     ("players", "Who's online, with kick / password reset"),
     ("logs", "Recent server log lines"),
     ("backup", "Back up the world now"),
@@ -113,8 +113,8 @@ def help_msg():
         f"Server {code(SERVER)}\n"
         "\n"
         "<b>Server</b>\n"
+        "/panel — the control panel: live charts, backups, worlds, logs\n"
         "/status — state, load and who's online\n"
-        "/dashboard — pinned card that keeps itself up to date\n"
         "/logs <i>[n]</i> — last n log lines (default 30)\n"
         "/restart — restart the server\n"
         "/notify <i>on|off</i> — join/leave pings\n"
@@ -583,8 +583,11 @@ def world_deleted_msg(name):
     return Msg(f"🗑 Deleted <b>{world_title(name)}</b>.", buttons=[[blue("← Worlds", "wl")]])
 
 
-# ---- dashboard -----------------------------------------------------------------
+# ---- panel ---------------------------------------------------------------------
 
-def dashboard_msg():
-    return Msg("📊 <b>Dashboard pinned</b>\nIt updates itself every 30 s while the server "
-               "changes. Send /dashboard again to replace it.")
+def panel_msg(url):
+    if not url:
+        return Msg("🧭 <b>The panel isn't set up</b>\nSee <code>deploy/panel</code> in the repo.")
+    return Msg("🧭 <b>Control panel</b>\nLive status and charts, backups, worlds and logs. "
+               "It's also behind the button next to the message box.",
+               buttons=[[("🧭 Open panel", {"web_app": {"url": url}}, "primary")]])

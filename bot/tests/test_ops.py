@@ -81,6 +81,16 @@ class OpsTest(unittest.TestCase):
         ops.restart()
         self.assertEqual(steps, ["Restarting the server", "Waiting for the world to load"])
 
+    def test_step_hook_belongs_to_one_thread(self):
+        import threading
+        ops = make(self.root)
+        mine = []
+        ops.on_step = mine.append
+        other = []
+        t = threading.Thread(target=lambda: other.append(ops.on_step))
+        t.start(); t.join()
+        self.assertEqual(other, [None])
+
     def test_steps_are_optional(self):
         make(self.root).backup()  # no on_step set: nothing breaks
 

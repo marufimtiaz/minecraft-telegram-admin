@@ -8,7 +8,6 @@ import threading
 import time
 from pathlib import Path
 
-from . import dashboard
 from . import format as fmt
 from .ops import BusyError, Ops
 from .rcon import rcon_command
@@ -42,9 +41,8 @@ def _command(ops, cmd, args, st, now):
         return fmt.status_msg(ops.status(), _version(st), ops.load())
     if cmd == "/players":
         return fmt.players_msg(ops.players())
-    if cmd == "/dashboard":
-        st["dashboard"]()
-        return fmt.dashboard_msg()
+    if cmd == "/panel":
+        return fmt.panel_msg(st.get("panel_url"))
     if cmd == "/restart":
         return fmt.restart_msg(ops.restart())
     if cmd == "/backup":
@@ -220,18 +218,18 @@ def monitor_tick(ops, mon, notify, now, events_on, notify_events=None):
             (notify_events or notify)(fmt.events_msg(events))
 
 
-def _monitor_loop(ops, state, notify, notify_events, dash_tick=None):
+def _monitor_loop(ops, state, notify, notify_events, sample=None):
     mon = {}
     while True:
         try:
             monitor_tick(ops, mon, notify, time.time(), notify_enabled(state), notify_events)
         except Exception as exc:
             print(f"monitor: {exc}", file=sys.stderr, flush=True)
-        if dash_tick:
+        if sample:
             try:
-                dash_tick()
+                sample(time.time())
             except Exception as exc:
-                print(f"dashboard: {exc}", file=sys.stderr, flush=True)
+                print(f"history: {exc}", file=sys.stderr, flush=True)
         time.sleep(MONITOR_INTERVAL)
 
 
@@ -402,6 +400,30 @@ def process_update(upd, state, ops, send, save_offset, edit=None, answer=None, d
         send(chat, reply)
 
 
+PANEL_ADDR = ("172.17.0.1", 8095)  # docker0: reachable by the Caddy container, not the internet
+
+
+def _start_panel(root, ops, state, tg, owner):
+    """Start the Mini App backend if panel/url exists. Returns the chart sampler, or None."""
+    try:
+        url = (root / "panel" / "url").read_text().strip()
+    except OSError:
+        return None
+    from . import web  # imported here: web imports this module
+    history = web.History()
+    try:
+        web.serve(web.Panel(ops, state, tg.token, owner, history), *PANEL_ADDR)
+    except OSError as exc:
+        print(f"panel: couldn't listen on {PANEL_ADDR}: {exc}", file=sys.stderr, flush=True)
+        return None
+    state["panel_url"] = url
+    try:
+        tg.set_menu_button(owner, "Panel", url)
+    except Exception as exc:
+        print(f"panel: couldn't set the menu button: {exc}", file=sys.stderr, flush=True)
+    return lambda now: history.sample(ops, now)
+
+
 def serve():
     root, ops, tg, owner = _setup()
     state = {"owner_id": owner, "env": root / ".env", "notify_file": root / "bot" / "notify"}
@@ -412,28 +434,12 @@ def serve():
         print(f"startup: couldn't reach Telegram: {exc}", file=sys.stderr, flush=True)
     topics = ensure_topics(lambda name, color: tg.create_topic(owner, name, color),
                            root / "bot" / "topics.json")
-    dash_file = root / "bot" / "dashboard.json"
-    dash = dashboard.load(dash_file)
-
-    def new_dashboard():
-        """Send a fresh live dashboard, pin it, and keep it updated from now on."""
-        data = dashboard.payload(ops, _version(state), dash, time.time())
-        mid = tg.send_widget(owner, dashboard.widget_html(), data, "📊 Live server status")
-        tg.pin(owner, mid)
-        dash.update(message_id=mid, last=None, pushed_at=time.time())
-        dashboard.save(dash_file, dash)
-
-    def dash_tick():
-        dashboard.tick(ops, _version(state), dash,
-                       lambda mid, data: tg.edit_widget(owner, mid, data), time.time())
-        dashboard.save(dash_file, dash)
-
-    state["dashboard"] = new_dashboard
+    sample = _start_panel(root, ops, state, tg, owner)
     threading.Thread(target=_monitor_loop,
                      args=(ops, state,
                            lambda m: tg.send(owner, m, thread=topics.get("alerts")),
                            lambda m: tg.send(owner, m, thread=topics.get("events")),
-                           dash_tick),
+                           sample),
                      daemon=True).start()
     offset_file = root / "bot" / "offset"
     try:

@@ -11,6 +11,12 @@ A Fabric Minecraft server in Docker, run from a private Telegram bot.
   collapsible logs, with a plain-text fallback. Slow actions show live progress. Times
   appear in the reader's own timezone. Alerts and join/leave pings go to their own
   topics in the bot chat (ids kept in `bot/topics.json`).
+- **Control panel:** a Telegram Mini App (`/panel`, or the button next to the message box)
+  with live status, a 24-hour player chart, CPU/memory, backups, worlds, logs and every
+  action. The bot serves it on `172.17.0.1:8095`; `deploy/panel` runs Caddy, which
+  gets a Let's Encrypt certificate for `panel.example.com` (the host's Traefik
+  passes that hostname through untouched). Only the owner's Telegram login is accepted.
+  The panel turns on when `/srv/minecraft/panel/url` exists.
 - **Weekly job:** a systemd timer. If the world changed, it backs up, deletes backups older
   than 30 days. It also messages you when a newer Minecraft
   version is supported by every mod.

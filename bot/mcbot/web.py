@@ -1,0 +1,245 @@
+"""The control panel: a Telegram Mini App served to the owner over HTTPS.
+
+Caddy (deploy/panel) terminates TLS and proxies here. Every API call carries
+Telegram's signed initData; only the owner's account gets in. Actions reuse
+the bot's own button handlers, so chat and panel behave the same.
+"""
+
+import collections
+import hashlib
+import hmac
+import json
+import re
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import format as fmt
+from .main import _version, handle, handle_callback
+from .ops import BACKUP_RE, NAME_RE, WORLD_RE
+from .telegram import visible
+
+LOGIN_MAX_AGE = 86400
+UNITS = {"B": 1e-9, "KiB": 2**10 / 2**30, "kB": 1e3 / 2**30, "MiB": 2**20 / 2**30,
+         "MB": 1e6 / 2**30, "GiB": 1.0, "GB": 1e9 / 2**30, "TiB": 2**10}
+
+# What the panel may ask for, and how the progress banner names it.
+ACTIONS = [
+    (r"act:restart", "Restarting the server"),
+    (r"/backup", "Backing up the world"),
+    (r"/update", "Updating Minecraft"),
+    (r"rw:ok", "Starting a new world"),
+    (rf"rs!:{BACKUP_RE.pattern}", "Restoring a backup"),
+    (rf"bd!:{BACKUP_RE.pattern}", "Deleting a backup"),
+    (rf"ws!:{WORLD_RE.pattern}", "Switching worlds"),
+    (rf"wd!:{WORLD_RE.pattern}", "Deleting a world"),
+    (rf"kick:{NAME_RE.pattern}", "Kicking a player"),
+    (rf"rp!:{NAME_RE.pattern}", "Resetting a password"),
+]
+
+
+def check_init_data(init_data, token, now=None, max_age=LOGIN_MAX_AGE):
+    """Telegram's signed Mini App login: the user dict if genuine and fresh, else None."""
+    try:
+        fields = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+    except ValueError:
+        return None
+    given = fields.pop("hash", "")
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not given or not hmac.compare_digest(given, expected):
+        return None
+    try:
+        if (time.time() if now is None else now) - int(fields["auth_date"]) > max_age:
+            return None
+        return json.loads(fields["user"])
+    except (KeyError, ValueError):
+        return None
+
+
+def parse_cpu(text):
+    try:
+        return float(text.strip().rstrip("%"))
+    except ValueError:
+        return None
+
+
+def parse_mem(text):
+    """docker's '512MiB / 4GiB' -> (0.5, 4.0) in GiB."""
+    vals = re.findall(r"([\d.]+)\s*([KMGT]?i?B|kB)", text)
+    if len(vals) != 2:
+        return None, None
+    try:
+        return tuple(round(float(n) * UNITS.get(u, 1.0), 2) for n, u in vals)
+    except ValueError:
+        return None, None
+
+
+class History:
+    """A day of (time, cpu %, memory GiB, players) samples for the charts."""
+
+    def __init__(self, every=120):
+        self.every = every
+        self.samples = collections.deque(maxlen=86400 // every)
+        self.last = 0
+
+    def add(self, t, cpu, mem, players):
+        self.samples.append((int(t), cpu, mem, players))
+        self.last = t
+
+    def sample(self, ops, now):
+        """Called by the monitor loop; records at most one sample per `every` seconds."""
+        if now - self.last < self.every:
+            return
+        cpu, mem = ops.stats()
+        p = ops.players()
+        self.add(now, parse_cpu(cpu), parse_mem(mem)[0], p["online"] if p else None)
+
+
+def _stamp_or_mtime(path):
+    unix = fmt.stamp_unix(path.name)
+    if unix:
+        return unix
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _size_mb(path):
+    try:
+        return round(path.stat().st_size / 1e6, 1)
+    except OSError:
+        return None
+
+
+class Panel:
+    def __init__(self, ops, state, token, owner, history=None, spawn=None, clock=time.time):
+        self.ops, self.state, self.token, self.owner = ops, state, token, owner
+        self.history = history or History()
+        self.spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True).start())
+        self.clock = clock
+        self.job = None
+        self._lock = threading.Lock()
+
+    # ---- API -------------------------------------------------------------
+
+    def api(self, method, path, body, init_data):
+        """-> (http status, JSON-able body)."""
+        user = check_init_data(init_data, self.token, now=self.clock())
+        if user is None:
+            return 401, {"error": "Open the panel from the bot in Telegram."}
+        if user.get("id") != self.owner:
+            return 403, {"error": "This panel belongs to someone else."}
+        url = urllib.parse.urlsplit(path)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        route = (method, url.path)
+        if route == ("GET", "/api/state"):
+            return 200, self.get_state()
+        if route == ("GET", "/api/backups"):
+            return 200, [{"name": p.name, "unix": _stamp_or_mtime(p), "mb": _size_mb(p)}
+                         for p in sorted(self.ops.backups(), key=lambda p: p.name, reverse=True)]
+        if route == ("GET", "/api/worlds"):
+            return 200, {"live_mb": self.ops.live_world_mb(), "worlds": [
+                {"name": w["name"], "label": fmt.world_label(w["name"]),
+                 "unix": fmt.stamp_unix(w["name"]) or w["mtime"], "mb": w["size_mb"]}
+                for w in self.ops.worlds()]}
+        if route == ("GET", "/api/logs"):
+            n = min(int(query["n"]), 1000) if query.get("n", "").isdigit() else 200
+            return 200, {"text": self.ops.logs(n)}
+        if route == ("GET", "/api/job"):
+            return 200, self.job
+        if route == ("POST", "/api/action"):
+            try:
+                data = json.loads(body or b"{}")["data"]
+            except (ValueError, KeyError, TypeError):
+                return 400, {"error": "Bad request."}
+            return self.start(data)
+        return 404, {"error": "Not found."}
+
+    def get_state(self):
+        st = self.ops.status()
+        cpu, mem = self.ops.stats() if st["state"] == "running" else ("?", "?")
+        used, limit = parse_mem(mem)
+        return {"status": st, "version": _version(self.state),
+                "load": {"cpu": parse_cpu(cpu), "mem": used, "mem_limit": limit},
+                "history": list(self.history.samples), "job": self.job,
+                "busy": self.ops.is_busy() if hasattr(self.ops, "is_busy") else False}
+
+    # ---- actions ---------------------------------------------------------
+
+    def start(self, data):
+        title = next((t for pat, t in ACTIONS if isinstance(data, str) and re.fullmatch(pat, data)), None)
+        if title is None:
+            return 400, {"error": "That action isn't allowed."}
+        with self._lock:
+            if self.job and not self.job["done"]:
+                return 409, {"error": "Another action is still running."}
+            self.job = job = {"id": (self.job or {}).get("id", 0) + 1, "title": title, "data": data,
+                              "step": None, "started": self.clock(), "done": False,
+                              "ok": None, "result": None}
+        self.spawn(lambda: self._run(job))
+        return 200, job
+
+    def _run(self, job):
+        self.ops.on_step = lambda text: job.update(step=text)
+        try:
+            now, data = self.clock(), job["data"]
+            if data.startswith("/"):
+                msg = handle(data, self.owner, self.state, self.ops, now)
+            else:
+                msg = handle_callback(data, self.owner, self.state, self.ops, now, now)
+            text = visible(msg.html) + (f"\n\n{msg.pre}" if msg.pre else "")
+            ok = not text.lstrip().startswith(("❌", "⚠️", "⏳ Busy"))
+            job.update(result=text.strip(), ok=ok)
+        except Exception as exc:  # shown in the panel, never kills the server
+            job.update(result=f"{type(exc).__name__}: {exc}", ok=False)
+        finally:
+            self.ops.on_step = None
+            job.update(done=True, finished=self.clock())
+
+
+PAGE = Path(__file__).with_name("panel.html")
+
+
+def serve(panel, host, port):
+    """Run the panel's HTTP server in a background thread."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code, body, ctype="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _api(self, method):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 4096:
+                return self._send(413, {"error": "Too large."})
+            body = self.rfile.read(length) if length else b""
+            try:
+                code, out = panel.api(method, self.path, body, self.headers.get("X-Init-Data", ""))
+            except Exception as exc:
+                code, out = 500, {"error": f"{type(exc).__name__}: {exc}"}
+            self._send(code, out)
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            return self._api("GET")
+
+        def do_POST(self):
+            return self._api("POST")
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer((host, port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server

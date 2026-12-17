@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -57,9 +58,18 @@ class Ops:
         self.now = now
         self.sleep = sleep
         self.wait_for_lock = wait_for_lock
-        self.on_step = None  # callable(text): told what a long action is doing now
+        self._local = threading.local()  # on_step is per thread: chat and panel don't mix
         self._lock_depth = 0
         self._lock_file = None
+
+    @property
+    def on_step(self):
+        """callable(text) told what a long action in this thread is doing now."""
+        return getattr(self._local, "on_step", None)
+
+    @on_step.setter
+    def on_step(self, fn):
+        self._local.on_step = fn
 
     @property
     def world(self):

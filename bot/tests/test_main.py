@@ -488,14 +488,14 @@ class ProcessUpdateTest(unittest.TestCase):
         self.assertIn(("reset_world",), ops.calls)
 
 
-class DashboardCommandTest(unittest.TestCase):
-    def test_dashboard_command_sends_one(self):
-        made = []
-        st = state()
-        st["dashboard"] = lambda: made.append(1)
-        reply = handle("/dashboard", OWNER, st, FakeOps(), now=0)
-        self.assertEqual(made, [1])
-        self.assertIn("pinned", reply.html.lower())
+class PanelCommandTest(unittest.TestCase):
+    def test_panel_command_offers_an_open_button(self):
+        reply = handle("/panel", OWNER, state(panel_url="https://p.example"), FakeOps(), now=0)
+        self.assertEqual(reply.buttons[0][0][1], {"web_app": {"url": "https://p.example"}})
+
+    def test_panel_command_without_a_panel(self):
+        reply = handle("/panel", OWNER, state(), FakeOps(), now=0)
+        self.assertIn("isn't set up", reply.html)
 
 
 class TopicsTest(unittest.TestCase):

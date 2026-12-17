@@ -181,3 +181,11 @@ class TopicSendTest(unittest.TestCase):
         tg.send(1, Msg("<b>alert</b>"), thread=5)
         self.assertEqual(tg.sent, [("HTML", "<b>alert</b>")])
         self.assertNotIn("message_thread_id", tg.calls[-1][1])
+
+
+class WebAppButtonTest(unittest.TestCase):
+    def test_dict_data_makes_a_non_callback_button(self):
+        import json
+        kb = json.loads(keyboard([[("Open", {"web_app": {"url": "https://x"}}, "success")]]))
+        self.assertEqual(kb["inline_keyboard"][0][0],
+                         {"text": "Open", "web_app": {"url": "https://x"}, "style": "success"})

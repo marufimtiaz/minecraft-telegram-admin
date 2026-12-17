@@ -1,0 +1,13 @@
+{
+	email admin@panel.example.com
+}
+
+panel.example.com {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	encode gzip
+	reverse_proxy host.docker.internal:8095
+}
