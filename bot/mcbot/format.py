@@ -1,5 +1,7 @@
 """How every bot message looks. Telegram HTML: <b>, <i>, <code>, <pre>."""
 
+import re
+import time
 from html import escape
 
 from .telegram import Msg
@@ -16,6 +18,7 @@ MENU = [
     ("restart", "Restart the server"),
     ("update", "Move to the newest supported Minecraft"),
     ("resetworld", "Archive this world, start a new one"),
+    ("worlds", "Archived worlds: switch or delete"),
     ("resetpass", "Reset a player's password"),
     ("notify", "Join/leave pings on or off"),
     ("help", "All commands"),
@@ -56,8 +59,9 @@ def help_msg():
         "\n"
         "<b>World</b>\n"
         "/backup — back up the world now\n"
-        "/backups — list backups and restore one\n"
+        "/backups — list backups; restore or delete one\n"
         "/resetworld — archive this world, start a new one\n"
+        "/worlds — archived worlds; switch to or delete one\n"
         "\n"
         "<b>Version</b>\n"
         "/update — move to the newest Minecraft all mods support\n"
@@ -79,6 +83,8 @@ def working_msg(cmd):
         "/backup": "Backing up the world…",
         "/update": "Checking for a new version…",
         "/confirm": "Archiving the world and starting a new one…",
+        "/restore": "Restoring the backup and restarting…",
+        "/switch": "Switching worlds and restarting…",
     }.get(cmd, "Working on it…")
     return Msg(f"⏳ <i>{e(text)}</i>")
 
@@ -297,11 +303,31 @@ def backups_msg(paths):
     if not paths:
         return Msg("💾 <b>No backups yet</b>\nSend /backup to make one.")
     newest = sorted(paths, key=lambda p: p.name, reverse=True)[:8]
-    lines = [f"• {e(backup_label(p.name))} · {mb(p)}" for p in newest]
-    rows = [[(f"↩️ Restore {backup_label(p.name)}", f"rs:{p.name}")] for p in newest]
-    more = f"\n<i>…and {len(paths) - 8} older</i>" if len(paths) > 8 else ""
+    rows = [[(f"💾 {backup_label(p.name)} · {mb(p)}", f"b:{p.name}")] for p in newest]
+    more = f"\n<i>Showing the newest 8 of {len(paths)}.</i>" if len(paths) > 8 else ""
     return Msg(f"💾 <b>{len(paths)} backup{'s' if len(paths) != 1 else ''}</b>\n"
-               + "\n".join(lines) + more, buttons=rows)
+               "Tap one to restore or delete it." + more, buttons=rows)
+
+
+def backup_page_msg(path):
+    return Msg(
+        f"💾 <b>Backup from {e(backup_label(path.name))}</b>\n"
+        f"{mb(path)} · {code(path.name)}",
+        buttons=[[("↩️ Restore this backup", f"rs:{path.name}"), ("🗑 Delete", f"bd:{path.name}")],
+                 [("← Back", "bl")]],
+    )
+
+
+def delete_backup_prompt_msg(name):
+    return Msg(
+        f"🗑 <b>Delete the backup from {e(backup_label(name))}?</b>\nThis can't be undone.",
+        buttons=[[("🗑 Yes, delete", f"bd!:{name}"), ("Cancel", "bl")]],
+    )
+
+
+def backup_deleted_msg(name):
+    return Msg(f"🗑 Deleted the backup from <b>{e(backup_label(name))}</b>.",
+               buttons=[[("← Backups", "bl")]])
 
 
 def restore_prompt_msg(name):
@@ -345,3 +371,67 @@ def events_msg(events):
 def notify_msg(on):
     return Msg(f"🔔 Join/leave pings are <b>{'on' if on else 'off'}</b>.\n"
                f"<i>Send /notify {'off' if on else 'on'} to change.</i>")
+
+
+# ---- archived worlds ----------------------------------------------------------
+
+def world_label(name):
+    """Readable name for an archive folder."""
+    m = re.fullmatch(r"world-(before-restore-|failed-)?(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})", name)
+    if not m:
+        return name
+    when = f"{m.group(2)} {m.group(3)}:{m.group(4)}"
+    kind = {"before-restore-": "before restore · ", "failed-": "failed update · "}.get(m.group(1) or "", "")
+    return kind + when
+
+
+def worlds_msg(live_mb, worlds):
+    head = f"🌍 <b>Worlds</b>\nLive world: {live_mb:.1f} MB"
+    if not worlds:
+        return Msg(head + "\n\n<i>No archived worlds yet. /resetworld archives the live one.</i>")
+    shown = worlds[:8]
+    rows = [[(f"📦 {world_label(w['name'])} · {w['size_mb']:.0f} MB", f"w:{w['name']}")] for w in shown]
+    more = f"\n<i>Showing the newest 8 of {len(worlds)}.</i>" if len(worlds) > 8 else ""
+    return Msg(head + f"\n\n{len(worlds)} archived. Tap one to switch to it or delete it." + more,
+               buttons=rows)
+
+
+def world_page_msg(w):
+    archived = time.strftime("%Y-%m-%d %H:%M", time.localtime(w["mtime"]))
+    return Msg(
+        f"📦 <b>{e(world_label(w['name']))}</b>\n"
+        f"{w['size_mb']:.1f} MB · archived {archived}\n{code(w['name'])}",
+        buttons=[[("🔀 Switch to this world", f"ws:{w['name']}"), ("🗑 Delete", f"wd:{w['name']}")],
+                 [("← Back", "wl")]],
+    )
+
+
+def switch_prompt_msg(name):
+    return Msg(
+        f"🔀 <b>Switch to {e(world_label(name))}?</b>\n"
+        "The server restarts. The live world is archived, so you can switch back.\n"
+        "\n<i>Confirm within 60 s.</i>",
+        buttons=[[("🔀 Yes, switch", f"ws!:{name}"), ("Cancel", f"w:{name}")]],
+    )
+
+
+def switched_msg(res):
+    running = "and is running" if res["running"] else "but <b>hasn't come back up yet</b> (check /status)"
+    return Msg(
+        f"🔀 <b>Now playing {e(world_label(res['switched_to']))}</b>\n"
+        f"The server restarted {running}.\n"
+        f"Previous world archived as {code(res['archived'].name)}.",
+        buttons=[[("🌍 Worlds", "wl")]],
+    )
+
+
+def delete_world_prompt_msg(name):
+    return Msg(
+        f"🗑 <b>Delete {e(world_label(name))} for good?</b>\nThis can't be undone.\n"
+        "\n<i>Confirm within 60 s.</i>",
+        buttons=[[("🗑 Yes, delete", f"wd!:{name}"), ("Cancel", f"w:{name}")]],
+    )
+
+
+def world_deleted_msg(name):
+    return Msg(f"🗑 Deleted <b>{e(world_label(name))}</b>.", buttons=[[("← Worlds", "wl")]])

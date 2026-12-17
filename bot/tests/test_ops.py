@@ -328,6 +328,67 @@ class OpsTest(unittest.TestCase):
             self.assertTrue(ops.is_busy())
 
 
+    # ---- worlds ----
+
+    def _archive(self, name, content="old"):
+        d = self.root / "archive" / name
+        d.mkdir(parents=True)
+        (d / "level.dat").write_text(content)
+        return d
+
+    def test_worlds_lists_archived_world_folders(self):
+        ops = make(self.root)
+        self._archive("world-2026-12-20-1100")
+        self._archive("halloween")
+        (self.root / "archive" / "stray.txt").write_text("x")
+        names = sorted(w["name"] for w in ops.worlds())
+        self.assertEqual(names, ["halloween", "world-2026-12-20-1100"])
+
+    def test_switch_world_swaps_live_and_archived(self):
+        run = FakeRun({"logs": "Done (1.0s)!"})
+        ops = make(self.root, run=run)
+        self._archive("halloween", "spooky")
+        res = ops.switch_world("halloween")
+        self.assertTrue(res["running"])
+        self.assertEqual((self.root / "data/world/level.dat").read_text(), "spooky")
+        self.assertFalse((self.root / "archive/halloween").exists())
+        self.assertEqual((res["archived"] / "level.dat").read_text(), "w1")
+        self.assertEqual([c[4] for c in run.calls if c[4] in ("stop", "up")], ["stop", "up"])
+
+    def test_switch_world_refuses_when_stop_fails(self):
+        ops = make(self.root, run=FakeRun(fail_on="stop"))
+        self._archive("halloween", "spooky")
+        with self.assertRaises(RuntimeError):
+            ops.switch_world("halloween")
+        self.assertEqual((self.root / "data/world/level.dat").read_text(), "w1")
+        self.assertTrue((self.root / "archive/halloween").exists())
+
+    def test_delete_world_removes_only_that_archive(self):
+        ops = make(self.root)
+        self._archive("halloween")
+        self._archive("keep")
+        ops.delete_world("halloween")
+        self.assertFalse((self.root / "archive/halloween").exists())
+        self.assertTrue((self.root / "archive/keep").exists())
+
+    def test_world_names_cannot_escape_archive(self):
+        ops = make(self.root)
+        for bad in ("../data", "..", ".", "", "a/b", "missing"):
+            with self.assertRaises(ValueError):
+                ops.delete_world(bad)
+            with self.assertRaises(ValueError):
+                ops.switch_world(bad)
+        self.assertTrue((self.root / "data/world").exists())
+
+    def test_delete_backup_removes_only_that_file(self):
+        ops = make(self.root)
+        b = ops.backup()
+        ops.delete_backup(b.name)
+        self.assertFalse(b.exists())
+        with self.assertRaises(ValueError):
+            ops.delete_backup("../secrets/rcon_password")
+
+
 def make_other(root):
     return Ops(root, FakeRcon(), run=FakeRun(), now=lambda: FIXED, sleep=lambda s: None)
 

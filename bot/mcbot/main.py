@@ -15,7 +15,7 @@ from .versions import UpgradeCheckError, find_upgrade, read_version
 
 CONFIRM_WINDOW = 60
 SLOW = {"/restart", "/update", "/confirm", "/backup"}
-SLOW_BUTTONS = {"rw:ok": "/confirm", "rs!": "/restore", "act:restart": "/restart"}
+SLOW_BUTTONS = {"rw:ok": "/confirm", "rs!": "/restore", "ws!": "/switch", "act:restart": "/restart"}
 MONITOR_INTERVAL = 30   # seconds between checks
 DOWN_AFTER = 3          # consecutive bad checks before alerting (~90 s)
 
@@ -52,6 +52,8 @@ def _command(ops, cmd, args, st, now):
         if not name:
             return fmt.backups_msg(ops.backups())
         return fmt.restore_prompt_msg(name)
+    if cmd == "/worlds":
+        return fmt.worlds_msg(ops.live_world_mb(), ops.worlds())
     if cmd == "/resetpass":
         if not args.strip():
             return fmt.Msg("Usage: <code>/resetpass PlayerName</code>")
@@ -123,7 +125,7 @@ def handle(text, user_id, state, ops, now):
 
 def _callback(data, st, ops, now, sent_at):
     action, _, arg = data.partition(":")
-    confirmed = action in ("rw", "rs!", "rp!")
+    confirmed = action in ("rw", "rs!", "rp!", "ws!", "wd!", "bd!")
     if confirmed and now - sent_at > CONFIRM_WINDOW:
         return fmt.expired_msg()
     if data == "x":
@@ -142,6 +144,31 @@ def _callback(data, st, ops, now, sent_at):
     if action == "rp!":
         ops.reset_password(arg)
         return fmt.resetpass_done_msg(arg)
+    if data == "bl":
+        return fmt.backups_msg(ops.backups())
+    if action == "b":
+        path = next((p for p in ops.backups() if p.name == arg), None)
+        if path is None:
+            raise ValueError(f"no backup called {arg!r}")
+        return fmt.backup_page_msg(path)
+    if action == "bd":
+        return fmt.delete_backup_prompt_msg(arg)
+    if action == "bd!":
+        ops.delete_backup(arg)
+        return fmt.backup_deleted_msg(arg)
+    if data == "wl":
+        return fmt.worlds_msg(ops.live_world_mb(), ops.worlds())
+    if action == "w":
+        return fmt.world_page_msg(ops.world_info(arg))
+    if action == "ws":
+        return fmt.switch_prompt_msg(arg)
+    if action == "ws!":
+        return fmt.switched_msg(ops.switch_world(arg))
+    if action == "wd":
+        return fmt.delete_world_prompt_msg(arg)
+    if action == "wd!":
+        ops.delete_world(arg)
+        return fmt.world_deleted_msg(arg)
     if action == "rs":
         return fmt.restore_prompt_msg(arg)
     if action == "rs!":

@@ -18,6 +18,7 @@ from .versions import read_version, write_version
 
 FLUSH_TIMEOUT = 180  # "save-all flush" writes every loaded chunk; big worlds take a while
 BACKUP_RE = re.compile(r"world-\d{4}-\d{2}-\d{2}-\d{4}\.tar\.gz")
+WORLD_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,49}")
 NAME_RE = re.compile(r"[A-Za-z0-9_]{1,16}")
 EVENT_RE = re.compile(r"\]: ([A-Za-z0-9_]{1,16}) (joined|left) the game")
 PLAYERS_RE = re.compile(r"There are (\d+) of a max(?:imum)? of (\d+) players online:?\s*(.*)", re.S)
@@ -222,9 +223,7 @@ class Ops:
 
     def restore_backup(self, name):
         """Archive the live world, put the named backup in its place, start."""
-        if not BACKUP_RE.fullmatch(name or "") or not (self.root / "backups" / name).is_file():
-            raise ValueError(f"no backup called {name!r}")
-        backup = self.root / "backups" / name
+        backup = self._backup_path(name)
         with self.exclusive():
             code, out = self.compose("stop", "mc")
             if code != 0:
@@ -242,6 +241,70 @@ class Ops:
             since = self._since()
             self.compose("up", "-d")
             return {"backup": backup, "archived": archived, "running": self.wait_ready(since)}
+
+    def _backup_path(self, name):
+        if not BACKUP_RE.fullmatch(name or "") or not (self.root / "backups" / name).is_file():
+            raise ValueError(f"no backup called {name!r}")
+        return self.root / "backups" / name
+
+    def delete_backup(self, name):
+        path = self._backup_path(name)
+        with self.exclusive():
+            path.unlink()
+
+    # ---- archived worlds ----
+
+    @staticmethod
+    def _size_mb(path):
+        return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1e6
+
+    def _archived(self, name):
+        if not WORLD_RE.fullmatch(name or "") or ".." in name:
+            raise ValueError(f"no archived world called {name!r}")
+        path = self.root / "archive" / name
+        if not path.is_dir():
+            raise ValueError(f"no archived world called {name!r}")
+        return path
+
+    def worlds(self):
+        """Archived worlds, newest first: [{name, size_mb, mtime}]."""
+        base = self.root / "archive"
+        found = [d for d in base.iterdir() if d.is_dir()] if base.exists() else []
+        found.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+        return [{"name": d.name, "size_mb": self._size_mb(d), "mtime": d.stat().st_mtime} for d in found]
+
+    def world_info(self, name):
+        d = self._archived(name)
+        return {"name": d.name, "size_mb": self._size_mb(d), "mtime": d.stat().st_mtime}
+
+    def live_world_mb(self):
+        return self._size_mb(self.world) if self.world.exists() else 0.0
+
+    def switch_world(self, name):
+        """Archive the live world and make the named archived world live."""
+        target = self._archived(name)
+        with self.exclusive():
+            code, out = self.compose("stop", "mc")
+            if code != 0:
+                raise RuntimeError(f"couldn't stop the server: {out}")
+            archived = self.root / "archive" / f"world-{self._stamp()}"
+            if self.world.exists():
+                shutil.move(str(self.world), str(archived))
+            try:
+                shutil.move(str(target), str(self.world))
+            except Exception:
+                if archived.exists() and not self.world.exists():
+                    shutil.move(str(archived), str(self.world))
+                self.compose("up", "-d")
+                raise
+            since = self._since()
+            self.compose("up", "-d")
+            return {"switched_to": name, "archived": archived, "running": self.wait_ready(since)}
+
+    def delete_world(self, name):
+        path = self._archived(name)
+        with self.exclusive():
+            shutil.rmtree(path)
 
     def backups(self):
         return sorted((self.root / "backups").glob("world-*.tar.gz"))

@@ -57,6 +57,26 @@ class FakeOps:
         self.calls.append(("restore", name))
         return {"backup": Path(name), "archived": Path("world-before-restore-x"), "running": True}
 
+    def worlds(self):
+        return [{"name": "halloween", "size_mb": 95.0, "mtime": 1700000000},
+                {"name": "world-2026-12-20-1100", "size_mb": 180.0, "mtime": 1700000000}]
+
+    def world_info(self, name):
+        return next(w for w in self.worlds() if w["name"] == name)
+
+    def live_world_mb(self):
+        return 2.4
+
+    def switch_world(self, name):
+        self.calls.append(("switch", name))
+        return {"switched_to": name, "archived": Path("world-2026-12-21-0900"), "running": True}
+
+    def delete_world(self, name):
+        self.calls.append(("delete_world", name))
+
+    def delete_backup(self, name):
+        self.calls.append(("delete_backup", name))
+
     def load(self):
         return {"cpu": "3%", "mem": "1.2GiB / 4GiB", "disk_free_gb": 700.0,
                 "disk_total_gb": 788.0, "world_mb": 2.4}
@@ -243,9 +263,55 @@ class ButtonsTest(unittest.TestCase):
         reply = handle("/resetpass Bob", OWNER, state(), ops, now=0)
         self.assertIn("rp!:Bob", labels(reply))
 
-    def test_backups_list_offers_restore_buttons(self):
+    def test_backups_list_has_one_button_per_backup(self):
         reply = handle("/backups", OWNER, state(), FakeOps(), now=0)
-        self.assertIn("rs:world-2026-12-20-0500.tar.gz", labels(reply))
+        self.assertEqual(labels(reply), ["b:world-2026-12-20-0500.tar.gz", "b:world-2026-12-13-0500.tar.gz"])
+
+    def test_backup_page_has_restore_delete_back(self):
+        page = self.cb("b:world-2026-12-20-0500.tar.gz", FakeOps())
+        self.assertEqual(labels(page), ["rs:world-2026-12-20-0500.tar.gz",
+                                        "bd:world-2026-12-20-0500.tar.gz", "bl"])
+        self.assertIn("2026-12-20 05:00", page.html)
+
+    def test_delete_backup_asks_then_deletes(self):
+        ops = FakeOps()
+        ask = self.cb("bd:world-2026-12-20-0500.tar.gz", ops)
+        self.assertIn("bd!:world-2026-12-20-0500.tar.gz", labels(ask))
+        self.assertEqual(ops.calls, [])
+        self.cb("bd!:world-2026-12-20-0500.tar.gz", ops, now=1010, sent_at=1000)
+        self.assertIn(("delete_backup", "world-2026-12-20-0500.tar.gz"), ops.calls)
+
+    def test_worlds_list_has_one_button_per_world(self):
+        reply = handle("/worlds", OWNER, state(), FakeOps(), now=0)
+        self.assertEqual(labels(reply), ["w:halloween", "w:world-2026-12-20-1100"])
+        self.assertIn("2.4 MB", reply.html)
+
+    def test_world_page_has_switch_delete_back(self):
+        page = self.cb("w:halloween", FakeOps())
+        self.assertEqual(labels(page), ["ws:halloween", "wd:halloween", "wl"])
+        self.assertIn("halloween", page.html)
+
+    def test_switch_world_asks_then_switches(self):
+        ops = FakeOps()
+        ask = self.cb("ws:halloween", ops)
+        self.assertIn("ws!:halloween", labels(ask))
+        self.assertEqual(ops.calls, [])
+        done = self.cb("ws!:halloween", ops, now=1010, sent_at=1000)
+        self.assertIn(("switch", "halloween"), ops.calls)
+        self.assertIn("world-2026-12-21-0900", done.html)
+
+    def test_delete_world_asks_then_deletes_and_expires(self):
+        ops = FakeOps()
+        ask = self.cb("wd:halloween", ops)
+        self.assertIn("wd!:halloween", labels(ask))
+        self.cb("wd!:halloween", ops, now=1100, sent_at=1000)  # too late
+        self.assertEqual(ops.calls, [])
+        self.cb("wd!:halloween", ops, now=1010, sent_at=1000)
+        self.assertIn(("delete_world", "halloween"), ops.calls)
+
+    def test_back_buttons_return_to_lists(self):
+        self.assertIn("w:halloween", labels(self.cb("wl", FakeOps())))
+        self.assertIn("b:world-2026-12-20-0500.tar.gz", labels(self.cb("bl", FakeOps())))
 
     def test_restore_asks_then_restores(self):
         ops = FakeOps()
