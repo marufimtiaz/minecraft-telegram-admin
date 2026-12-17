@@ -74,6 +74,26 @@ def when(unix, fmt="dt"):
     return f'<tg-time unix="{int(unix)}" format="{fmt}">{fallback}</tg-time>'
 
 
+def age(unix, now=None):
+    """'3 h ago', 'yesterday', '5 days ago': the same in any timezone."""
+    s = max(0, (time.time() if now is None else now) - unix)
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{int(s // 60)} min ago"
+    if s < 86400:
+        return f"{int(s // 3600)} h ago"
+    if s < 2 * 86400:
+        return "yesterday"
+    return f"{int(s // 86400)} days ago"
+
+
+def ago(unix):
+    """For rich messages, which don't convert times yet: the age, marked as a
+    relative time so Telegram renders the same thing once it does."""
+    return f'<tg-time unix="{int(unix)}" format="r">{age(unix)}</tg-time>'
+
+
 def code(text):
     return f"<code>{e(text)}</code>"
 
@@ -375,9 +395,24 @@ def backup_label(name):
     return f"{stem[:10]} {stem[11:13]}:{stem[13:15]}" if len(stem) == 15 else stem
 
 
+def backup_time(name):
+    """Backup time for plain messages, converted to the reader's timezone."""
+    unix = stamp_unix(name)
+    return when(unix) if unix else e(backup_label(name))
+
+
+def world_title(name):
+    """World name for plain messages: kind plus a converted time, or the custom name."""
+    unix = stamp_unix(name)
+    if not unix:
+        return e(name)
+    kind = world_label(name).partition(" · ")
+    return (f"{e(kind[0])} · " if kind[1] else "") + when(unix)
+
+
 def backup_when(path):
     unix = stamp_unix(path.name)
-    return when(unix) if unix else e(backup_label(path.name))
+    return ago(unix) if unix else e(backup_label(path.name))
 
 
 def taken(path):
@@ -407,7 +442,7 @@ def backups_msg(paths):
 
 def backup_page_msg(path):
     return Msg(
-        f"💾 <b>Backup from {e(backup_label(path.name))}</b>\n"
+        f"💾 <b>Backup from {backup_time(path.name)}</b>\n"
         f"{taken(path)}{mb(path)}\n{code(path.name)}",
         buttons=[[green("↩️ Restore this backup", f"rs:{path.name}"), red("🗑 Delete", f"bd:{path.name}")],
                  [blue("← Back", "bl")]],
@@ -416,19 +451,19 @@ def backup_page_msg(path):
 
 def delete_backup_prompt_msg(name):
     return Msg(
-        f"🗑 <b>Delete the backup from {e(backup_label(name))}?</b>\nThis can't be undone.",
+        f"🗑 <b>Delete the backup from {backup_time(name)}?</b>\nThis can't be undone.",
         buttons=[[red("🗑 Yes, delete", f"bd!:{name}"), ("Cancel", "bl")]],
     )
 
 
 def backup_deleted_msg(name):
-    return Msg(f"🗑 Deleted the backup from <b>{e(backup_label(name))}</b>.",
+    return Msg(f"🗑 Deleted the backup from <b>{backup_time(name)}</b>.",
                buttons=[[blue("← Backups", "bl")]])
 
 
 def restore_prompt_msg(name):
     return Msg(
-        f"↩️ <b>Restore the backup from {e(backup_label(name))}?</b>\n"
+        f"↩️ <b>Restore the backup from {backup_time(name)}?</b>\n"
         "The server restarts. The current world is archived first, not deleted.\n"
         "\n<i>Confirm within 60 s.</i>",
         buttons=[[green("↩️ Yes, restore", f"rs!:{name}"), ("Cancel", "bl")]],
@@ -438,7 +473,7 @@ def restore_prompt_msg(name):
 def restore_done_msg(res):
     running = "and is running" if res["running"] else "but <b>hasn't come back up yet</b> (check /status)"
     return Msg(
-        f"↩️ <b>Restored the backup from {e(backup_label(res['backup'].name))}</b>\n"
+        f"↩️ <b>Restored the backup from {backup_time(res['backup'].name)}</b>\n"
         f"The server restarted {running}.\n"
         f"Previous world archived as {code(res['archived'].name)}."
     )
@@ -505,12 +540,12 @@ def world_cell(w):
         return f"<b>{e(w['name'])}</b>"
     kind = world_label(w["name"]).partition(" · ")
     prefix = f"<i>{e(kind[0])}</i> · " if kind[1] else ""
-    return prefix + when(unix)
+    return prefix + ago(unix)
 
 
 def world_page_msg(w):
     return Msg(
-        f"📦 <b>{e(world_label(w['name']))}</b>\n"
+        f"📦 <b>{world_title(w['name'])}</b>\n"
         f"{w['size_mb']:.1f} MB · archived {when(w['mtime'], 'wDt')}\n{code(w['name'])}",
         buttons=[[green("🔀 Switch to this world", f"ws:{w['name']}"), red("🗑 Delete", f"wd:{w['name']}")],
                  [blue("← Back", "wl")]],
@@ -519,7 +554,7 @@ def world_page_msg(w):
 
 def switch_prompt_msg(name):
     return Msg(
-        f"🔀 <b>Switch to {e(world_label(name))}?</b>\n"
+        f"🔀 <b>Switch to {world_title(name)}?</b>\n"
         "The server restarts. The live world is archived, so you can switch back.\n"
         "\n<i>Confirm within 60 s.</i>",
         buttons=[[green("🔀 Yes, switch", f"ws!:{name}"), ("Cancel", "wl")]],
@@ -529,7 +564,7 @@ def switch_prompt_msg(name):
 def switched_msg(res):
     running = "and is running" if res["running"] else "but <b>hasn't come back up yet</b> (check /status)"
     return Msg(
-        f"🔀 <b>Now playing {e(world_label(res['switched_to']))}</b>\n"
+        f"🔀 <b>Now playing {world_title(res['switched_to'])}</b>\n"
         f"The server restarted {running}.\n"
         f"Previous world archived as {code(res['archived'].name)}.",
         buttons=[[blue("🌍 Worlds", "wl")]],
@@ -538,14 +573,14 @@ def switched_msg(res):
 
 def delete_world_prompt_msg(name):
     return Msg(
-        f"🗑 <b>Delete {e(world_label(name))} for good?</b>\nThis can't be undone.\n"
+        f"🗑 <b>Delete {world_title(name)} for good?</b>\nThis can't be undone.\n"
         "\n<i>Confirm within 60 s.</i>",
         buttons=[[red("🗑 Yes, delete", f"wd!:{name}"), ("Cancel", "wl")]],
     )
 
 
 def world_deleted_msg(name):
-    return Msg(f"🗑 Deleted <b>{e(world_label(name))}</b>.", buttons=[[blue("← Worlds", "wl")]])
+    return Msg(f"🗑 Deleted <b>{world_title(name)}</b>.", buttons=[[blue("← Worlds", "wl")]])
 
 
 # ---- dashboard -----------------------------------------------------------------

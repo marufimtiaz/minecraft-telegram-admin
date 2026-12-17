@@ -325,13 +325,21 @@ class ButtonsTest(unittest.TestCase):
         page = self.cb("w:halloween", FakeOps())
         self.assertRegex(page.html, r'<tg-time unix="\d+" format="[a-zA-Z]+">[^<]+</tg-time>')
 
+    def test_age_reads_the_same_in_every_timezone(self):
+        from mcbot.format import age
+        self.assertEqual(age(1000, now=1030), "just now")
+        self.assertEqual(age(0, now=600), "10 min ago")
+        self.assertEqual(age(0, now=3 * 3600 + 5), "3 h ago")
+        self.assertEqual(age(0, now=30 * 3600), "yesterday")
+        self.assertEqual(age(0, now=5 * 86400 + 10), "5 days ago")
+
     def test_rich_lists_put_actions_in_each_row(self):
         import re
         reply = handle("/backups", OWNER, state(), FakeOps(), now=0)
         data = re.findall(r'data="([^"]+)"', reply.rich)
         self.assertEqual(data, ["rs:world-2026-12-20-0500.tar.gz", "bd:world-2026-12-20-0500.tar.gz",
                                 "rs:world-2026-12-13-0500.tar.gz", "bd:world-2026-12-13-0500.tar.gz"])
-        self.assertIn("<tg-time", reply.rich)
+        self.assertRegex(reply.rich, r'<tg-time unix="\d+" format="r">\d+ days ago</tg-time>')
         self.assertEqual(reply.rich_buttons, [])
         worlds = handle("/worlds", OWNER, state(), FakeOps(), now=0)
         self.assertIn('data="ws:halloween"', worlds.rich)
