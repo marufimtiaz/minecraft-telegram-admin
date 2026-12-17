@@ -233,5 +233,47 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(len(got), 1)
 
 
+    def _touch(self, path, when):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+        os.utime(path, (when, when))
+
+    def test_needs_backup_when_there_are_no_backups(self):
+        self.assertTrue(make(self.root).needs_backup())
+
+    def test_no_backup_needed_when_only_level_dat_changed(self):
+        ops = make(self.root)
+        self._touch(self.root / "data/world/region/r.0.0.mca", 1000)
+        self._touch(self.root / "backups/world-old.tar.gz", 2000)
+        self._touch(self.root / "data/world/level.dat", 3000)  # autosave of game time only
+        self.assertFalse(ops.needs_backup())
+
+    def test_backup_needed_when_region_changed(self):
+        ops = make(self.root)
+        self._touch(self.root / "backups/world-old.tar.gz", 2000)
+        self._touch(self.root / "data/world/region/r.0.0.mca", 3000)
+        self.assertTrue(ops.needs_backup())
+
+    def test_offsite_skipped_without_config(self):
+        run = FakeRun()
+        ops = make(self.root, run=run)
+        self.assertEqual(ops.offsite_sync(), (None, "not configured"))
+        self.assertEqual(run.calls, [])
+
+    def test_offsite_mirrors_backups_at_low_priority(self):
+        run = FakeRun()
+        ops = make(self.root, run=run)
+        (self.root / "secrets").mkdir()
+        (self.root / "secrets" / "offsite").write_text("root@2.24.103.25\n")
+        ok, _ = ops.offsite_sync()
+        self.assertTrue(ok)
+        cmd = run.calls[0]
+        self.assertEqual(cmd[:5], ["nice", "-n", "19", "ionice", "-c3"])
+        self.assertIn("rsync", cmd)
+        self.assertIn("--delete", cmd)
+        self.assertTrue(any(a.startswith("--bwlimit=") for a in cmd))
+        self.assertEqual(cmd[-2:], [str(self.root / "backups") + "/", "root@2.24.103.25:./"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -83,13 +83,18 @@ def handle(text, user_id, state, ops, now):
 
 
 def weekly(ops, current, notify, find=find_upgrade):
-    """Sunday job: back up, prune old backups, announce a safe upgrade."""
-    try:
-        ops.backup()
-    except Exception as exc:
-        notify(fmt.weekly_failed_msg(exc))
-        return
-    ops.prune_backups(30)
+    """Sunday job: if the world changed, back up, prune, copy off-site;
+    then announce a safe upgrade."""
+    if ops.needs_backup():
+        try:
+            ops.backup()
+        except Exception as exc:
+            notify(fmt.weekly_failed_msg(exc))
+            return
+        ops.prune_backups(30)
+        ok, out = ops.offsite_sync()
+        if ok is False:
+            notify(fmt.offsite_failed_msg(out))
     try:
         target = find(current)
     except Exception:
