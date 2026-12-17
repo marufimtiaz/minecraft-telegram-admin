@@ -53,7 +53,7 @@ def table(head, rows):
     """Rich-message table; cells are already-formatted HTML."""
     th = "".join(f"<th>{h}</th>" for h in head)
     body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
-    return f"<table bordered striped compact><tr>{th}</tr>{body}</table>"
+    return f"<table bordered striped><tr>{th}</tr>{body}</table>"
 
 
 def stamp_unix(name):
