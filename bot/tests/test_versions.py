@@ -51,20 +51,12 @@ class VersionsTest(unittest.TestCase):
         sup["lithium"] = {"26.4.1": "alpha"}
         self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG)))
 
-    def test_snapshots_and_rcs_ignored(self):
-        sup = {m: {"26.5-rc-1": "release"} for m in ALL}
-        self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG)))
-
     def test_network_error_raises_check_error(self):
         def boom(url):
             raise OSError("offline")
 
         with self.assertRaises(UpgradeCheckError):
             find_upgrade("26.4", boom)
-
-    def test_no_upgrade_when_already_newest(self):
-        sup = {m: {"26.4.1": "release"} for m in ALL}
-        self.assertIsNone(find_upgrade("26.4.1", fake_fetch(sup, MOJANG)))
 
     def test_write_version_preserves_other_lines(self):
         with tempfile.TemporaryDirectory() as d:

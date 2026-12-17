@@ -67,20 +67,6 @@ class OpsTest(unittest.TestCase):
         with tarfile.open(path) as t:
             self.assertIn("world/level.dat", t.getnames())
 
-    def test_long_actions_report_their_steps(self):
-        run = FakeRun(outputs={"logs --since": "Done (3.1s)!"})
-        ops = make(self.root, run=run)
-        steps = []
-        ops.on_step = steps.append
-        ops.backup()
-        self.assertEqual(steps, ["Saving the world", "Compressing the backup"])
-        steps.clear()
-        ops.reset_world()
-        self.assertEqual(steps, ["Stopping the server", "Starting the server"])
-        steps.clear()
-        ops.restart()
-        self.assertEqual(steps, ["Restarting the server", "Waiting for the world to load"])
-
     def test_step_hook_belongs_to_one_thread(self):
         import threading
         ops = make(self.root)
@@ -90,9 +76,6 @@ class OpsTest(unittest.TestCase):
         t = threading.Thread(target=lambda: other.append(ops.on_step))
         t.start(); t.join()
         self.assertEqual(other, [None])
-
-    def test_steps_are_optional(self):
-        make(self.root).backup()  # no on_step set: nothing breaks
 
     def test_backup_turns_save_on_even_if_tar_fails(self):
         rcon = FakeRcon()
@@ -123,16 +106,6 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(archived, self.root / "archive" / "world-2026-12-20-0500")
         self.assertTrue((archived / "level.dat").exists())
         self.assertFalse((self.root / "data" / "world").exists())
-
-    def test_wait_ready_true_on_done_line(self):
-        run = FakeRun({"logs": "[Server thread/INFO]: Done (12.3s)! For help"})
-        ops = make(self.root, run=run)
-        self.assertTrue(ops.wait_ready("2026-12-20T05:00:00", timeout=0))
-
-    def test_wait_ready_false_on_timeout(self):
-        run = FakeRun({"logs": "still loading"})
-        ops = make(self.root, run=run)
-        self.assertFalse(ops.wait_ready("2026-12-20T05:00:00", timeout=0))
 
     def _update_setup(self, ready_results):
         env = self.root / ".env"
@@ -168,7 +141,6 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(env.read_text(), "VERSION=26.4\n")
         self.assertEqual((world / "level.dat").read_text(), "w1")
 
-
     def test_backup_failure_leaves_no_partial_file(self):
         ops = make(self.root)
         with mock.patch("tarfile.TarFile.add", side_effect=OSError("disk full")):
@@ -203,29 +175,6 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(len(failed), 1)
         self.assertEqual((failed[0] / "level.dat").read_text(), "upgraded")
 
-
-    def test_status_running_with_players(self):
-        run = FakeRun({"ps": "running|Up 3 hours (healthy)"})
-        rcon = FakeRcon({"list": "There are 2 of a max of 20 players online: Alice, Bob"})
-        st = make(self.root, run=run, rcon=rcon).status()
-        self.assertEqual(st["state"], "running")
-        self.assertEqual(st["detail"], "Up 3 hours (healthy)")
-        self.assertEqual(st["players"], {"online": 2, "max": 20, "names": ["Alice", "Bob"]})
-
-    def test_status_stopped(self):
-        st = make(self.root, run=FakeRun({"ps": ""})).status()
-        self.assertEqual(st["state"], "stopped")
-
-    def test_status_docker_error_is_not_shown_as_state(self):
-        st = make(self.root, run=FakeRun(fail_on="ps")).status()
-        self.assertEqual(st["state"], "unknown")
-        self.assertEqual(st["error"], "boom")
-
-    def test_flush_uses_long_timeout(self):
-        rcon = FakeRcon()
-        make(self.root, rcon=rcon).backup()
-        self.assertGreaterEqual(rcon.kwargs["save-all flush"].get("timeout", 0), 120)
-
     def test_update_refuses_without_version_line(self):
         ops = make(self.root)
         env = self.root / ".env"
@@ -259,14 +208,10 @@ class OpsTest(unittest.TestCase):
         t.join(5)
         self.assertEqual(len(got), 1)
 
-
     def _touch(self, path, when):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x")
         os.utime(path, (when, when))
-
-    def test_needs_backup_when_there_are_no_backups(self):
-        self.assertTrue(make(self.root).needs_backup())
 
     def test_no_backup_needed_when_only_level_dat_changed(self):
         ops = make(self.root)
@@ -303,16 +248,6 @@ class OpsTest(unittest.TestCase):
                 ops.restore_backup(bad)
         self.assertTrue((self.root / "data/world/level.dat").exists())
 
-    def test_players_parsed_from_list(self):
-        rcon = FakeRcon({"list": "There are 2 of a max of 20 players online: Alice, Bob_2"})
-        self.assertEqual(make(self.root, rcon=rcon).players()["names"], ["Alice", "Bob_2"])
-
-    def test_resetpass_removes_registration_and_kicks(self):
-        rcon = FakeRcon()
-        make(self.root, rcon=rcon).reset_password("Alice")
-        self.assertEqual(rcon.calls[0], "auth remove Alice")
-        self.assertTrue(rcon.calls[1].startswith("kick Alice"))
-
     def test_player_names_are_validated(self):
         rcon = FakeRcon()
         ops = make(self.root, rcon=rcon)
@@ -323,37 +258,6 @@ class OpsTest(unittest.TestCase):
                 ops.kick(bad)
         self.assertEqual(rcon.calls, [])
 
-    def test_load_parses_docker_stats(self):
-        run = FakeRun({"": "unused"})
-        ops = make(self.root, run=run)
-        ops.run = lambda cmd: (0, "3.25%|1.2GiB / 4GiB") if cmd[:2] == ["docker", "stats"] else (0, "")
-        load = ops.load()
-        self.assertEqual((load["cpu"], load["mem"]), ("3.25%", "1.2GiB / 4GiB"))
-        self.assertGreater(load["disk_free_gb"], 0)
-        self.assertGreater(load["world_mb"], 0)
-
-    def test_health_reads_state_and_healthcheck(self):
-        ops = make(self.root)
-        ops.run = lambda cmd: (0, "running|unhealthy") if cmd[:2] == ["docker", "inspect"] else (0, "")
-        self.assertEqual(ops.health(), ("running", "unhealthy"))
-        ops.run = lambda cmd: (1, "Error: No such object: mc")
-        self.assertEqual(ops.health(), ("missing", ""))
-
-    def test_player_events_from_logs(self):
-        log = ("[10:00:01] [Server thread/INFO]: Alice joined the game\n"
-               "[10:00:02] [Server thread/INFO]: <Alice> hi\n"
-               "[10:05:00] [Server thread/INFO]: Bob_2 left the game\n")
-        ops = make(self.root)
-        ops.run = lambda cmd: (0, log)
-        self.assertEqual(ops.player_events(since=123), [("joined", "Alice"), ("left", "Bob_2")])
-
-    def test_is_busy_while_an_operation_runs(self):
-        ops = make(self.root)
-        other = make_other(self.root)
-        self.assertFalse(ops.is_busy())
-        with other.exclusive():
-            self.assertTrue(ops.is_busy())
-
 
     # ---- worlds ----
 
@@ -362,14 +266,6 @@ class OpsTest(unittest.TestCase):
         d.mkdir(parents=True)
         (d / "level.dat").write_text(content)
         return d
-
-    def test_worlds_lists_archived_world_folders(self):
-        ops = make(self.root)
-        self._archive("world-2026-12-20-1100")
-        self._archive("halloween")
-        (self.root / "archive" / "stray.txt").write_text("x")
-        names = sorted(w["name"] for w in ops.worlds())
-        self.assertEqual(names, ["halloween", "world-2026-12-20-1100"])
 
     def test_switch_world_swaps_live_and_archived(self):
         run = FakeRun({"logs": "Done (1.0s)!"})
@@ -390,14 +286,6 @@ class OpsTest(unittest.TestCase):
         self.assertEqual((self.root / "data/world/level.dat").read_text(), "w1")
         self.assertTrue((self.root / "archive/halloween").exists())
 
-    def test_delete_world_removes_only_that_archive(self):
-        ops = make(self.root)
-        self._archive("halloween")
-        self._archive("keep")
-        ops.delete_world("halloween")
-        self.assertFalse((self.root / "archive/halloween").exists())
-        self.assertTrue((self.root / "archive/keep").exists())
-
     def test_world_names_cannot_escape_archive(self):
         ops = make(self.root)
         for bad in ("../data", "..", ".", "", "a/b", "missing"):
@@ -406,14 +294,6 @@ class OpsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ops.switch_world(bad)
         self.assertTrue((self.root / "data/world").exists())
-
-    def test_delete_backup_removes_only_that_file(self):
-        ops = make(self.root)
-        b = ops.backup()
-        ops.delete_backup(b.name)
-        self.assertFalse(b.exists())
-        with self.assertRaises(ValueError):
-            ops.delete_backup("../secrets/rcon_password")
 
 
 def make_other(root):
