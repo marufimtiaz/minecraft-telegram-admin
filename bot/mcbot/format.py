@@ -341,8 +341,8 @@ def players_msg(p):
     names = "\n".join(f"• {e(n)}" for n in p["names"])
     rich = (f"<h3>👥 {p['online']}/{p['max']} online</h3>" + table(
         ["Player", ""],
-        [[f"<b>{e(n)}</b>", rbutton("👢 Kick", f"kick:{n}", "danger") + " "
-          + rbutton("🔑 Reset password", f"rp:{n}")] for n in p["names"]]))
+        [[f"<b>{e(n)}</b>", rbutton("Kick", f"kick:{n}", "danger") + " "
+          + rbutton("Reset password", f"rp:{n}")] for n in p["names"]]))
     return Msg(f"👥 <b>{p['online']}/{p['max']} online</b>\n{names}", buttons=rows,
                rich=rich, rich_buttons=rows[-1:])
 
@@ -395,8 +395,8 @@ def backups_msg(paths):
     newest10 = sorted(paths, key=lambda p: p.name, reverse=True)[:10]
     rich = f"<h3>{title}</h3>" + table(
         ["Taken", "Size", ""],
-        [[backup_when(p), mb(p), rbutton("↩️ Restore", f"rs:{p.name}", "success") + " "
-          + rbutton("🗑 Delete", f"bd:{p.name}", "danger")] for p in newest10])
+        [[backup_when(p), mb(p), rbutton("Restore", f"rs:{p.name}", "success") + " "
+          + rbutton("Delete", f"bd:{p.name}", "danger")] for p in newest10])
     if len(paths) > 10:
         rich += f"<p><i>Showing the newest 10 of {len(paths)}.</i></p>"
     return Msg(f"<b>{title}</b>\nTap one to restore or delete it." + more, buttons=rows,
@@ -489,8 +489,8 @@ def worlds_msg(live_mb, worlds):
     rich = (f"<h3>🌍 Worlds</h3><p>Live world: <b>{live_mb:.1f} MB</b></p>" + table(
         ["Archived world", "Size", ""],
         [[world_cell(w), f"{w['size_mb']:.0f} MB",
-          rbutton("🔀 Switch", f"ws:{w['name']}", "success") + " "
-          + rbutton("🗑 Delete", f"wd:{w['name']}", "danger")] for w in worlds[:10]]))
+          rbutton("Switch", f"ws:{w['name']}", "success") + " "
+          + rbutton("Delete", f"wd:{w['name']}", "danger")] for w in worlds[:10]]))
     if len(worlds) > 10:
         rich += f"<p><i>Showing the newest 10 of {len(worlds)}.</i></p>"
     return Msg(head + f"\n\n{len(worlds)} archived. Tap one to switch to it or delete it." + more,
