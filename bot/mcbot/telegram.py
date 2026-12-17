@@ -210,6 +210,42 @@ class Telegram:
                                               "icon_color": color}, 30)
         return res["result"]["message_thread_id"]
 
+    def send_widget(self, chat_id, html_code, data, caption, thread=None):
+        """Send an HTML widget message; returns its message_id."""
+        params = {"chat_id": chat_id, "html": html_code, "chat_data": data, "caption": caption}
+        if thread:
+            params["message_thread_id"] = thread
+        try:
+            return self._call("sendWidget", params, 30)["result"]["message_id"]
+        except urllib.error.HTTPError as err:
+            body = err.read().decode(errors="replace") if err.fp else ""
+            try:
+                reason = json.loads(body)["description"]
+            except (ValueError, KeyError):
+                reason = body or str(err)
+            raise RuntimeError(f"Telegram refused the widget: {reason}") from None
+
+    def edit_widget(self, chat_id, message_id, data):
+        """Replace a widget's chat data. False if the message is gone."""
+        try:
+            self._call("editMessageWidgetData", {"chat_id": chat_id, "message_id": message_id,
+                                                 "chat_data": data}, 30)
+            return True
+        except urllib.error.HTTPError as err:
+            body = err.read().decode(errors="replace").lower() if err.fp else ""
+            if err.code == 400 and "not found" in body:
+                return False
+            if err.code == 400 and "not modified" in body:
+                return True
+            raise
+
+    def pin(self, chat_id, message_id):
+        try:
+            self._call("pinChatMessage", {"chat_id": chat_id, "message_id": message_id,
+                                          "disable_notification": "true"}, 30)
+        except Exception:
+            pass  # pinning is a nicety
+
     def send(self, chat_id, msg, thread=None):
         """Send to the chat, or into one of its topics when `thread` is given."""
         if isinstance(msg, str):

@@ -480,6 +480,16 @@ class ProcessUpdateTest(unittest.TestCase):
         self.assertIn(("reset_world",), ops.calls)
 
 
+class DashboardCommandTest(unittest.TestCase):
+    def test_dashboard_command_sends_one(self):
+        made = []
+        st = state()
+        st["dashboard"] = lambda: made.append(1)
+        reply = handle("/dashboard", OWNER, st, FakeOps(), now=0)
+        self.assertEqual(made, [1])
+        self.assertIn("pinned", reply.html.lower())
+
+
 class TopicsTest(unittest.TestCase):
     def test_join_pings_can_go_to_their_own_topic(self):
         alerts, events = [], []

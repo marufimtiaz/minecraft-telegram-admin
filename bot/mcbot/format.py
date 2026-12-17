@@ -11,6 +11,7 @@ SERVER = "203.0.113.10"
 # (command, menu description) — also fills Telegram's "/" menu.
 MENU = [
     ("status", "Server state, load and who's online"),
+    ("dashboard", "Pinned live status card"),
     ("players", "Who's online, with kick / password reset"),
     ("logs", "Recent server log lines"),
     ("backup", "Back up the world now"),
@@ -53,7 +54,7 @@ def table(head, rows):
     """Rich-message table; cells are already-formatted HTML."""
     th = "".join(f"<th>{h}</th>" for h in head)
     body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
-    return f"<table bordered striped><tr>{th}</tr>{body}</table>"
+    return f"<table bordered striped compact><tr>{th}</tr>{body}</table>"
 
 
 def stamp_unix(name):
@@ -93,6 +94,7 @@ def help_msg():
         "\n"
         "<b>Server</b>\n"
         "/status — state, load and who's online\n"
+        "/dashboard — pinned card that keeps itself up to date\n"
         "/logs <i>[n]</i> — last n log lines (default 30)\n"
         "/restart — restart the server\n"
         "/notify <i>on|off</i> — join/leave pings\n"
@@ -544,3 +546,10 @@ def delete_world_prompt_msg(name):
 
 def world_deleted_msg(name):
     return Msg(f"🗑 Deleted <b>{e(world_label(name))}</b>.", buttons=[[blue("← Worlds", "wl")]])
+
+
+# ---- dashboard -----------------------------------------------------------------
+
+def dashboard_msg():
+    return Msg("📊 <b>Dashboard pinned</b>\nIt updates itself every 30 s while the server "
+               "changes. Send /dashboard again to replace it.")

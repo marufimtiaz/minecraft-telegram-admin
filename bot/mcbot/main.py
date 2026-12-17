@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import dashboard
 from . import format as fmt
 from .ops import BusyError, Ops
 from .rcon import rcon_command
@@ -41,6 +42,9 @@ def _command(ops, cmd, args, st, now):
         return fmt.status_msg(ops.status(), _version(st), ops.load())
     if cmd == "/players":
         return fmt.players_msg(ops.players())
+    if cmd == "/dashboard":
+        st["dashboard"]()
+        return fmt.dashboard_msg()
     if cmd == "/restart":
         return fmt.restart_msg(ops.restart())
     if cmd == "/backup":
@@ -216,13 +220,18 @@ def monitor_tick(ops, mon, notify, now, events_on, notify_events=None):
             (notify_events or notify)(fmt.events_msg(events))
 
 
-def _monitor_loop(ops, state, notify, notify_events):
+def _monitor_loop(ops, state, notify, notify_events, dash_tick=None):
     mon = {}
     while True:
         try:
             monitor_tick(ops, mon, notify, time.time(), notify_enabled(state), notify_events)
         except Exception as exc:
             print(f"monitor: {exc}", file=sys.stderr, flush=True)
+        if dash_tick:
+            try:
+                dash_tick()
+            except Exception as exc:
+                print(f"dashboard: {exc}", file=sys.stderr, flush=True)
         time.sleep(MONITOR_INTERVAL)
 
 
@@ -403,10 +412,28 @@ def serve():
         print(f"startup: couldn't reach Telegram: {exc}", file=sys.stderr, flush=True)
     topics = ensure_topics(lambda name, color: tg.create_topic(owner, name, color),
                            root / "bot" / "topics.json")
+    dash_file = root / "bot" / "dashboard.json"
+    dash = dashboard.load(dash_file)
+
+    def new_dashboard():
+        """Send a fresh live dashboard, pin it, and keep it updated from now on."""
+        data = dashboard.payload(ops, _version(state), dash, time.time())
+        mid = tg.send_widget(owner, dashboard.widget_html(), data, "📊 Live server status")
+        tg.pin(owner, mid)
+        dash.update(message_id=mid, last=None, pushed_at=time.time())
+        dashboard.save(dash_file, dash)
+
+    def dash_tick():
+        dashboard.tick(ops, _version(state), dash,
+                       lambda mid, data: tg.edit_widget(owner, mid, data), time.time())
+        dashboard.save(dash_file, dash)
+
+    state["dashboard"] = new_dashboard
     threading.Thread(target=_monitor_loop,
                      args=(ops, state,
                            lambda m: tg.send(owner, m, thread=topics.get("alerts")),
-                           lambda m: tg.send(owner, m, thread=topics.get("events"))),
+                           lambda m: tg.send(owner, m, thread=topics.get("events")),
+                           dash_tick),
                      daemon=True).start()
     offset_file = root / "bot" / "offset"
     try:

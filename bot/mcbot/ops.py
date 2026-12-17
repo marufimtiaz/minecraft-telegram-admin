@@ -156,13 +156,18 @@ class Ops:
         state, _, health = out.strip().partition("|")
         return state, health
 
-    def load(self):
+    def stats(self):
+        """(cpu, memory) as docker reports them, e.g. ('12.5%', '1.5GiB / 4GiB')."""
         code, out = self.run(["docker", "stats", "--no-stream", "--format",
                               "{{.CPUPerc}}|{{.MemUsage}}", "mc"])
         cpu, _, mem = out.strip().partition("|") if code == 0 else ("?", "", "?")
+        return cpu or "?", mem or "?"
+
+    def load(self):
+        cpu, mem = self.stats()
         disk = shutil.disk_usage(self.root)
         world = sum(f.stat().st_size for f in self.world.rglob("*") if f.is_file()) if self.world.exists() else 0
-        return {"cpu": cpu or "?", "mem": mem or "?", "disk_free_gb": disk.free / 1e9,
+        return {"cpu": cpu, "mem": mem, "disk_free_gb": disk.free / 1e9,
                 "disk_total_gb": disk.total / 1e9, "world_mb": world / 1e6}
 
     def player_events(self, since):
