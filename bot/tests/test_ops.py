@@ -103,6 +103,39 @@ class OpsTest(unittest.TestCase):
         ops = make(self.root, run=run)
         self.assertFalse(ops.wait_ready("2026-12-20T05:00:00", timeout=0))
 
+    def _update_setup(self, ready_results):
+        env = self.root / ".env"
+        env.write_text("VERSION=26.4\n")
+        world = self.root / "data" / "world"
+
+        def on_up():
+            # a new version "upgrades" the world on start
+            if (self.root / ".env").read_text().strip() == "VERSION=26.5":
+                (world / "level.dat").write_text("upgraded")
+            return ""
+
+        run = FakeRun({"up -d": on_up})
+        ops = make(self.root, run=run)
+        results = iter(ready_results)
+        ops.wait_ready = lambda since, timeout=300: next(results)
+        return ops, env, world
+
+    def test_update_success_writes_new_version(self):
+        ops, env, _ = self._update_setup([True])
+        ok, msg = ops.update("26.5", env)
+        self.assertTrue(ok)
+        self.assertEqual(env.read_text(), "VERSION=26.5\n")
+        self.assertIn("26.5", msg)
+        self.assertEqual(len(list((self.root / "backups").glob("world-*.tar.gz"))), 1)
+
+    def test_update_failure_restores_version_and_world(self):
+        ops, env, world = self._update_setup([False, True])
+        ok, msg = ops.update("26.5", env)
+        self.assertFalse(ok)
+        self.assertEqual(env.read_text(), "VERSION=26.4\n")
+        self.assertEqual((world / "level.dat").read_text(), "w1")
+        self.assertIn("26.4", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .rcon import RconError
+from .versions import read_version, write_version
 
 
 def subprocess_run(cmd):
@@ -99,3 +100,30 @@ class Ops:
             shutil.move(str(self.world), str(dest))
         self.compose("up", "-d")
         return dest
+
+    def update(self, target, env):
+        """Back up, switch to `target`, start; on failure roll back version and world."""
+        old = read_version(env)
+        backup = self.backup()
+        write_version(env, target)
+        since = self._since()
+        self.compose("up", "-d")
+        if self.wait_ready(since):
+            return True, f"✅ Updated {old} → {target}. Backup: {backup.name}"
+        failure_logs = self.logs(20)
+        write_version(env, old)
+        self.compose("stop", "mc")
+        if self.world.exists():
+            shutil.rmtree(self.world)
+        with tarfile.open(backup) as tar:
+            if hasattr(tarfile, "data_filter"):  # Python >= 3.11.4
+                tar.extractall(self.world.parent, filter="data")
+            else:
+                tar.extractall(self.world.parent)
+        since = self._since()
+        self.compose("up", "-d")
+        back = "and it is running again" if self.wait_ready(since) else "but it has NOT come back up yet"
+        return False, (
+            f"❌ {target} did not start. Rolled back to {old} and restored the world "
+            f"from {backup.name}, {back}.\n\nLast log lines from {target}:\n{failure_logs}"
+        )
