@@ -1,0 +1,21 @@
+.recipe-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.recipe-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 4px; }
+.recipe-head h1 { flex: 1; margin: 0; font-size: 24px; color: #fff; text-shadow: 3px 3px 0 #3a3a4a; min-width: 0; overflow-wrap: anywhere; }
+.recipe-head .chip { flex-basis: 100%; flex-grow: 0; align-self: flex-start; max-width: max-content; }
+.recipe-give { width: auto; min-height: 38px; }
+.recipe + .recipe { margin-top: 14px; padding-top: 14px; border-top: 2px solid #a8a8a8; }
+.recipe { --rslot: min(68px, calc((100vw - 150px) / 4)); }
+.recipe-row { display: flex; align-items: center; gap: 8px; }
+.rgrid { display: grid; gap: 4px; }
+.recipe-arrow { flex: none; font-size: 22px; color: var(--ink-soft); }
+.rslot {
+  position: relative; width: var(--rslot); height: var(--rslot); display: flex; align-items: center; justify-content: center; padding: 3px;
+  border: 0; font: inherit; font-size: 11px; line-height: 1.1; color: #fff; text-align: center; text-shadow: 1px 1px 0 #333;
+  overflow: hidden; overflow-wrap: anywhere; cursor: pointer;
+}
+span.rslot { cursor: default; }
+.rslot-n { position: absolute; right: 4px; bottom: 2px; font-size: 14px; }
+.rslot.wood { background: #8a6a3e; } .rslot.stone { background: #77777f; } .rslot.metal { background: #9a8f6e; }
+.rslot.gem { background: #3f8f8a; } .rslot.red { background: #9a3a32; } .rslot.cloth { background: #8f7f9a; }
+.recipe-note { margin: 8px 2px 0; font-size: 13px; color: var(--ink-soft); }
+.recipe-note:empty { display: none; }

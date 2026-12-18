@@ -31,6 +31,14 @@ export type Registries = Record<import('../console/builders').ListName, string[]
 export const useRegistries = () =>
   useQuery({ queryKey: ['registries'], queryFn: () => api<Registries>('/api/registries'), staleTime: Infinity, retry: 1 })
 
+export type Recipe = {
+  out: string; n: number; how: 'craft' | 'smelt' | 'blast' | 'smoke' | 'campfire' | 'cut' | 'smith'
+  w?: number; grid?: (string | null)[]; in?: string[]; secs?: number; xp?: number
+}
+export type RecipeBook = { recipes: Recipe[]; tags: Record<string, string[]> }
+export const useRecipes = () =>
+  useQuery({ queryKey: ['recipes'], queryFn: () => api<RecipeBook>('/api/recipes'), staleTime: Infinity, retry: 1 })
+
 export const useGame = () => useQuery({ queryKey: ['game'], queryFn: () => api<Game>('/api/game') })
 
 /** Run a server console command; resolves to the server's reply. */

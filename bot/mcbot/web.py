@@ -7,6 +7,7 @@ the bot's own button handlers, so chat and panel behave the same.
 
 import calendar
 import collections
+import contextlib
 import hashlib
 import hmac
 import json
@@ -94,17 +95,101 @@ SUMMON_EXTRAS = ["lightning_bolt", "tnt", "firework_rocket", "armor_stand", "ite
                  "ender_dragon", "wither", "iron_golem", "snow_golem", "falling_block", "experience_orb"]
 
 
+def _server_jar(root, version):
+    data = root / "data"
+    jar = next((p for p in (data / ".fabric" / "server" / f"{version}-server.jar",
+                            data / f"minecraft_server.{version}.jar") if p.is_file()), None)
+    if jar is None:
+        raise RuntimeError(f"can't find the Minecraft {version} server jar")
+    return jar
+
+
+@contextlib.contextmanager
+def _game_data(bundler):
+    """The game jar nested inside the server's bundler jar, where its data files live."""
+    with zipfile.ZipFile(bundler) as outer:
+        inner = next(n for n in outer.namelist() if re.fullmatch(r"META-INF/versions/.+/server-.+\.jar", n))
+        with zipfile.ZipFile(outer.open(inner)) as jar:
+            yield jar
+
+
+COOK = {"smelting": "smelt", "blasting": "blast", "smoking": "smoke", "campfire_cooking": "campfire"}
+
+
+def build_recipes(root, version):
+    """Every crafting, cooking, stonecutting and smithing recipe of this version, from the game's own
+    data files. Ingredients are compact strings: 'stick', '#planks' (any item with that tag) or
+    'coal|charcoal' (either one). Tags come resolved to their items."""
+    cache = root / "registries" / f"{version}-recipes.json"
+    if cache.is_file():
+        return json.loads(cache.read_text())
+
+    def bare(x):
+        return x.removeprefix("#").removeprefix("minecraft:")
+
+    def ing(x):
+        if isinstance(x, list):
+            return "|".join(ing(i) for i in x)
+        if isinstance(x, dict):  # older {"item": ...} / {"tag": ...}
+            return f"#{bare(x['tag'])}" if "tag" in x else bare(x.get("item", ""))
+        return f"#{bare(x)}" if x.startswith("#") else bare(x)
+
+    recipes, raw_tags = [], {}
+    with _game_data(_server_jar(root, version)) as jar:
+        for name in jar.namelist():
+            if name.startswith("data/minecraft/tags/item/") and name.endswith(".json"):
+                raw_tags[name[25:-5]] = json.loads(jar.read(name)).get("values", [])
+            if not (name.startswith("data/minecraft/recipe/") and name.endswith(".json")):
+                continue
+            r = json.loads(jar.read(name))
+            kind, res = r.get("type", "").removeprefix("minecraft:"), r.get("result")
+            if not isinstance(res, dict):
+                continue
+            out = {"out": bare(res.get("id") or res.get("item", "")), "n": res.get("count", 1)}
+            if not out["out"]:  # e.g. copying a map: the result is whatever goes in
+                continue
+            if kind == "crafting_shaped":
+                rows = r["pattern"]
+                w = max(map(len, rows))
+                out.update(how="craft", w=w, grid=[ing(r["key"][c]) if c in r["key"] else None
+                                                   for row in rows for c in row.ljust(w)])
+            elif kind == "crafting_shapeless":
+                out.update(how="craft", **{"in": [ing(i) for i in r["ingredients"]]})
+            elif kind == "crafting_transmute":
+                out.update(how="craft", **{"in": [ing(r["input"]), ing(r["material"])]})
+            elif kind in COOK:
+                out.update(how=COOK[kind], secs=r.get("cookingtime", 200) // 20, xp=r.get("experience", 0),
+                           **{"in": [ing(r["ingredient"])]})
+            elif kind == "stonecutting":
+                out.update(how="cut", **{"in": [ing(r["ingredient"])]})
+            elif kind == "smithing_transform":
+                out.update(how="smith", **{"in": [ing(r["template"]), ing(r["base"]), ing(r["addition"])]})
+            else:
+                continue
+            recipes.append(out)
+
+    def expand(tag, seen=()):
+        items = []
+        for v in raw_tags.get(tag, []):
+            v = v["id"] if isinstance(v, dict) else v
+            items += expand(bare(v), seen + (tag,)) if v.startswith("#") and bare(v) not in seen else [bare(v)]
+        return items
+
+    used = {p[1:] for r in recipes for i in r.get("grid", []) + r.get("in", []) if i for p in i.split("|")
+            if p.startswith("#")}
+    out = {"recipes": sorted(recipes, key=lambda r: r["out"]), "tags": {t: sorted(set(expand(t))) for t in sorted(used)}}
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(json.dumps(out, separators=(",", ":")))
+    return out
+
+
 def build_registries(root, version, run):
     """Every item, mob, effect, enchantment, structure and biome of this Minecraft version, for the
     panel's pickers. Asks the game itself (its data export, ~20 s once per version) and caches the result."""
     cache = root / "registries" / f"{version}.json"
     if cache.is_file():
         return json.loads(cache.read_text())
-    data = root / "data"
-    bundler = next((p for p in (data / ".fabric" / "server" / f"{version}-server.jar",
-                                data / f"minecraft_server.{version}.jar") if p.is_file()), None)
-    if bundler is None:
-        raise RuntimeError(f"can't find the Minecraft {version} server jar")
+    bundler = _server_jar(root, version)
     code, image = run(["docker", "inspect", "-f", "{{.Config.Image}}", "mc"])
     if code != 0:
         raise RuntimeError(image)
@@ -121,11 +206,9 @@ def build_registries(root, version, run):
     def ids(key):
         return sorted(k.removeprefix("minecraft:") for k in reg[f"minecraft:{key}"]["entries"])
 
-    # enchantments, structures and biomes are data files inside the game jar (nested in the bundler)
-    with zipfile.ZipFile(bundler) as outer:
-        inner = next(n for n in outer.namelist() if re.fullmatch(r"META-INF/versions/.+/server-.+\.jar", n))
-        with zipfile.ZipFile(outer.open(inner)) as jar:
-            names = jar.namelist()
+    # enchantments, structures and biomes are data files inside the game jar
+    with _game_data(bundler) as jar:
+        names = jar.namelist()
 
     def files(folder):
         prefix = f"data/minecraft/{folder}/"
@@ -273,6 +356,12 @@ class Panel:
                     return 200, build_registries(self.ops.root, _version(self.state), self.ops.run)
                 except (RuntimeError, OSError, ValueError, KeyError, StopIteration) as err:
                     return 503, {"error": f"Couldn't read the game's item list: {err}"}
+        if route == ("GET", "/api/recipes"):
+            with self._registry_lock:
+                try:
+                    return 200, build_recipes(self.ops.root, _version(self.state))
+                except (RuntimeError, OSError, ValueError, KeyError, StopIteration) as err:
+                    return 503, {"error": f"Couldn't read the game's recipes: {err}"}
         if route == ("GET", "/api/game"):
             try:
                 rules = {r: self.ops.rcon(f"gamerule {r}").rsplit(" ", 1)[-1] for r in GAMERULES}

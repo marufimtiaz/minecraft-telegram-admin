@@ -9,6 +9,7 @@ import { Console } from './pages/Console'
 import { Logs } from './pages/Logs'
 import { Overview } from './pages/Overview'
 import { Players } from './pages/Players'
+import { Recipes } from './pages/Recipes'
 import { Worlds } from './pages/Worlds'
 import { Button, Empty, ICONS, Loader } from './ui'
 
@@ -18,6 +19,7 @@ const TABS = [
   { id: 'backups', text: 'Backups', icon: ICONS.backups },
   { id: 'worlds', text: 'Worlds', icon: ICONS.worlds },
   { id: 'logs', text: 'Logs', icon: ICONS.logs },
+  { id: 'recipes', text: 'Recipes', icon: ICONS.recipes },
   { id: 'console', text: 'Console', icon: ICONS.console },
 ] as const
 type Tab = (typeof TABS)[number]['id']
@@ -50,6 +52,7 @@ export function App() {
       backups: <Backups busy={state.busy} />,
       worlds: <Worlds busy={state.busy} />,
       logs: <Logs />,
+      recipes: <Recipes names={state.status.players?.names ?? []} />,
       console: <Console names={state.status.players?.names ?? []} />,
     }[tab]
   }
