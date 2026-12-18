@@ -141,13 +141,14 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(env.read_text(), "VERSION=26.5\n")
         self.assertEqual(len(list((self.root / "backups").glob("world-*.tar.gz"))), 1)
 
-    def test_update_failure_restores_version_and_world(self):
+    def test_update_failure_restores_version_mods_and_world(self):
         ops, env, world = self._update_setup([False, True])
-        res = ops.update("26.5", env)
+        env.write_text("VERSION=26.4\nMOD_PINS=lithium:old\n")
+        res = ops.update("26.5", env, "lithium:new")
         self.assertFalse(res["ok"])
         self.assertEqual(res["outcome"], "rolled_back")
         self.assertTrue(res["running"])
-        self.assertEqual(env.read_text(), "VERSION=26.4\n")
+        self.assertEqual(env.read_text(), "VERSION=26.4\nMOD_PINS=lithium:old\n")
         self.assertEqual((world / "level.dat").read_text(), "w1")
 
     def test_backup_failure_leaves_no_partial_file(self):

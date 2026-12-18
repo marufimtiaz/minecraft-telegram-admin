@@ -23,7 +23,7 @@ services:
       ENFORCE_SECURE_PROFILE: ${ONLINE_MODE:-TRUE}  # offline mode needs this off too
       ENABLE_RCON: "true"
       RCON_PASSWORD_FILE: /run/secrets/rcon_password
-      MODRINTH_PROJECTS: ${MODS:-fabric-api}
+      MODRINTH_PROJECTS: ${MOD_PINS:-${MODS:-fabric-api}}  # exact builds once the bot has pinned them
       MODRINTH_DOWNLOAD_DEPENDENCIES: required
       TZ: ${TZ:-UTC}
       MAX_PLAYERS: ${MAX_PLAYERS:-20}

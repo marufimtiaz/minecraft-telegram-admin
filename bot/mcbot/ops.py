@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .rcon import RconError
-from .versions import read_version, write_version
+from .versions import read_env, read_version, write_env, write_version
 
 RCON_NOISE = re.compile(r"Thread RCON Client /\S+ (started|shutting down)$")
 
@@ -378,8 +378,9 @@ class Ops:
             self.compose("up", "-d")
             return dest
 
-    def update(self, target, env):
-        """Back up, switch to `target`, start; on failure roll back version and world.
+    def update(self, target, env, pins=None):
+        """Back up, switch to `target` (and the mod builds in `pins`), start; on failure roll
+        back version, mods and world.
 
         Returns a dict: ok, outcome (updated | no_version | stop_failed |
         restore_failed | rolled_back), old, target, backup, failed_world,
@@ -387,6 +388,7 @@ class Ops:
         """
         with self.exclusive():
             old = read_version(env)
+            old_pins = read_env(env).get("MOD_PINS", "")
             res = {"ok": False, "outcome": None, "old": old, "target": target, "backup": None,
                    "failed_world": None, "running": None, "logs": None, "error": None}
             if not old:
@@ -394,6 +396,8 @@ class Ops:
                 return res
             res["backup"] = backup = self.backup()
             write_version(env, target)
+            if pins is not None:
+                write_env(env, "MOD_PINS", pins)
             since = self._since()
             self.compose("up", "-d")
             if self.wait_ready(since):
@@ -401,6 +405,8 @@ class Ops:
                 return res
             res["logs"] = self.logs(20)
             write_version(env, old)
+            if pins is not None:
+                write_env(env, "MOD_PINS", old_pins)
             code, out = self.compose("stop", "mc")
             if code != 0:
                 res.update(outcome="stop_failed", error=out)

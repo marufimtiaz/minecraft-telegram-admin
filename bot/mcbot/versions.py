@@ -47,22 +47,47 @@ def read_version(env):
     return m.group(1).strip() if m else None
 
 
-def write_version(env, version):
+def write_env(env, key, value):
+    """Set KEY=value in the .env file, adding the line if it's missing."""
     text = env.read_text()
-    if re.search(r"^VERSION=", text, re.M):
-        text = re.sub(r"^VERSION=.*$", f"VERSION={version}", text, flags=re.M)
+    if re.search(rf"^{key}=", text, re.M):
+        text = re.sub(rf"^{key}=.*$", lambda _: f"{key}={value}", text, flags=re.M)
     else:
-        text += f"VERSION={version}\n"
+        text += ("" if not text or text.endswith("\n") else "\n") + f"{key}={value}\n"
     env.write_text(text)
 
 
-def _mod_supports(slug, allow_alpha, game_version, fetch):
+def write_version(env, version):
+    write_env(env, "VERSION", version)
+
+
+def _builds(slug, allow_alpha, game_version, fetch):
+    """The mod's Fabric builds for `game_version` that we'd accept (alphas only where allowed)."""
     query = urllib.parse.urlencode(
         {"loaders": json.dumps(["fabric"]), "game_versions": json.dumps([game_version])}
     )
-    builds = fetch(MODRINTH.format(slug=slug) + query)
     ok_types = {"release", "beta", "alpha"} if allow_alpha else {"release"}
-    return any(b.get("version_type") in ok_types for b in builds)
+    return [b for b in fetch(MODRINTH.format(slug=slug) + query) if b.get("version_type") in ok_types]
+
+
+def _mod_supports(slug, allow_alpha, game_version, fetch):
+    return bool(_builds(slug, allow_alpha, game_version, fetch))
+
+
+def mod_pins(game_version, fetch=http_json, mods=(("fabric-api", False),)):
+    """The exact build of every mod to run on `game_version`, as MOD_PINS for .env
+    ("fabric-api:<version id>,..."), so a restart never swaps mods on its own. None if a mod
+    has no build for that version yet. Raises UpgradeCheckError when Modrinth can't be reached."""
+    try:
+        pins = []
+        for slug, allow_alpha in mods:
+            builds = _builds(slug, allow_alpha, game_version, fetch)
+            if not builds:
+                return None
+            pins.append(f"{slug}:{max(builds, key=lambda b: b['date_published'])['id']}")
+        return ",".join(pins)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise UpgradeCheckError(f"{type(e).__name__}: {e}") from e
 
 
 def find_upgrade(current, fetch=http_json, mods=(("fabric-api", False),)):

@@ -13,7 +13,8 @@ from . import format as fmt
 from .ops import BusyError, Ops
 from .rcon import Rcon
 from .telegram import Telegram
-from .versions import DEFAULT_MODS, UpgradeCheckError, find_upgrade, parse_mods, read_env, read_version
+from .versions import (DEFAULT_MODS, UpgradeCheckError, find_upgrade, mod_pins, parse_mods, read_env, read_version,
+                       write_env)
 
 CONFIRM_WINDOW = 60
 SLOW = {"/update", "/confirm", "/backup"}
@@ -155,7 +156,15 @@ def _callback(data, st, ops, now, sent_at):
             return fmt.Msg("⚠️ That isn't a Minecraft version.")
         if action == "up":
             return fmt.update_prompt_msg(_version(st), arg)
-        return fmt.update_msg(ops.update(arg, st["env"]))
+        if "pins" not in st:
+            return fmt.update_msg(ops.update(arg, st["env"]))
+        try:  # pin the exact mod builds for the new version, so later restarts don't swap them
+            pins = st["pins"](arg)
+        except UpgradeCheckError as e:
+            return fmt.Msg(f"⚠️ Couldn't look up the mods for Minecraft {arg}, so nothing changed.\n<code>{fmt.e(e)}</code>")
+        if pins is None:
+            return fmt.Msg(f"⚠️ Not every mod has a build for Minecraft {arg} yet, so nothing changed.")
+        return fmt.update_msg(ops.update(arg, st["env"], pins))
     if data == "st":
         return fmt.status_msg(ops.status(), _version(st), ops.load())
     if data == "pl":
@@ -296,6 +305,7 @@ def _settings(root):
         "address": env.get("SERVER_ADDRESS") or None,
         "panel_url": f"https://{domain}/" if domain else None,
         "find": functools.partial(find_upgrade, mods=parse_mods(env.get("MODS") or DEFAULT_MODS)),
+        "pins": functools.partial(mod_pins, mods=parse_mods(env.get("MODS") or DEFAULT_MODS)),
     }
 
 
@@ -504,12 +514,27 @@ def run_weekly():
            find=_settings(root)["find"])
 
 
+def run_pin():
+    """Pin the newest build of every mod for the current version (MOD_PINS in .env).
+    Takes effect the next time the server starts."""
+    root = Path(os.environ.get("MC_ROOT", "/srv/minecraft"))
+    env = root / ".env"
+    version = read_version(env)
+    pins = _settings(root)["pins"](version)
+    if pins is None:
+        sys.exit(f"Not every mod has a build for Minecraft {version}; nothing changed.")
+    write_env(env, "MOD_PINS", pins)
+    print(f"MOD_PINS={pins}")
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["serve"]:
         serve()
     elif argv == ["weekly"]:
         run_weekly()
+    elif argv == ["pin"]:
+        run_pin()
     else:
-        print("usage: python3 -m mcbot serve|weekly", file=sys.stderr)
+        print("usage: python3 -m mcbot serve|weekly|pin", file=sys.stderr)
         sys.exit(2)

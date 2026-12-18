@@ -4,8 +4,9 @@ Run a Minecraft server from a private Telegram bot: restarts, backups, world
 switching, safe version updates, player management and logs, plus a control panel
 that opens inside Telegram.
 
-- **Server:** Fabric in Docker (`itzg/minecraft-server`). The game version is pinned
-  in `.env`; mods are installed from Modrinth.
+- **Server:** Fabric in Docker (`itzg/minecraft-server`). The game version and the
+  exact mod builds are pinned in `.env`, so a restart never changes them; mods come
+  from Modrinth and are re-pinned when you update Minecraft.
 - **Bot:** Python standard library only, run by systemd. It answers one Telegram
   account and ignores everyone else. It talks to the server over RCON.
   - Lists (status, backups, worlds, players, logs) are tables with buttons in each row.

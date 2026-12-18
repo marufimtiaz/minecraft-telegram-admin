@@ -4,7 +4,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
-from mcbot.versions import UpgradeCheckError, find_upgrade, parse_mods, read_version, write_version
+from mcbot.versions import UpgradeCheckError, find_upgrade, mod_pins, parse_mods, read_version, write_version
 
 MANIFEST = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
 
@@ -51,6 +51,16 @@ class VersionsTest(unittest.TestCase):
         self.assertEqual(find_upgrade("26.4", fake_fetch(sup, MOJANG), mods=MODS), "26.4.1")
         sup["lithium"] = {"26.4.1": "alpha"}
         self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG), mods=MODS))
+
+    def test_pins_pick_each_mods_newest_acceptable_build(self):
+        builds = {"fabric-api": [{"id": "old", "version_type": "release", "date_published": "2026-01-01"},
+                                 {"id": "new", "version_type": "release", "date_published": "2026-02-01"},
+                                 {"id": "beta", "version_type": "beta", "date_published": "2026-03-01"}],
+                  "scalablelux": [{"id": "a1", "version_type": "alpha", "date_published": "2026-01-01"}]}
+        fetch = lambda url: builds.get(urllib.parse.urlparse(url).path.split("/")[3], [])  # noqa: E731
+        mods = parse_mods("fabric-api,scalablelux:alpha")
+        self.assertEqual(mod_pins("26.4", fetch, mods), "fabric-api:new,scalablelux:a1")
+        self.assertIsNone(mod_pins("26.4", fetch, parse_mods("fabric-api,lithium")))
 
     def test_network_error_raises_check_error(self):
         def boom(url):
