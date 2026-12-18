@@ -1,0 +1,28 @@
+:root { --tabbar-height: 64px; }
+body { margin: 0; }
+/* telegram-ui defines its tokens on the AppRoot element, not :root */
+.app { min-height: 100vh; background: var(--tgui--secondary_bg_color); font-family: var(--tgui--font-family); color: var(--tgui--text_color); -webkit-font-smoothing: antialiased; }
+.tabbar > button { padding-inline: 2px; }
+.tabbar > button > span:last-child { font-size: 12px; }
+
+/* resource meters: label and value on one line, full-width bar below */
+.meter { padding: 12px 20px 14px; }
+.meter + .meter { border-top: 1px solid var(--tgui--divider); }
+.meter-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.meter-label { font-size: 17px; }
+.meter-value { color: var(--tgui--hint_color); font-size: 15px; font-variant-numeric: tabular-nums; }
+.meter-bar { height: 6px; border-radius: 3px; background: var(--tgui--secondary_fill); overflow: hidden; }
+.meter-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--tgui--link_color); transition: width .4s ease; }
+.meter-bar.high > span { background: #e3a23b; }
+.page { padding-bottom: calc(var(--tabbar-height) + 96px + env(safe-area-inset-bottom)); min-height: 100vh; }
+.tabbar { padding-bottom: env(safe-area-inset-bottom); }
+.full { min-height: 70vh; }
+.center { display: flex; justify-content: center; align-items: center; padding: 32px; }
+.muted { color: var(--tgui--hint_color); }
+.num { font-variant-numeric: tabular-nums; }
+.sheet-title { margin: 0; padding: 0 20px 4px; font-size: 20px; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.sheet-body { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.status-dot { display: block; width: 12px; height: 12px; border-radius: 50%; margin: 0 6px; }
+.status-dot.on { background: var(--tgui--green, #31b545); box-shadow: 0 0 0 4px color-mix(in srgb, var(--tgui--green, #31b545) 22%, transparent); }
+.status-dot.mid { background: #e3a23b; }
+.status-dot.off { background: var(--tgui--destructive_text_color); }

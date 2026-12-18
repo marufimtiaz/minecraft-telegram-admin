@@ -13,8 +13,9 @@ A Fabric Minecraft server in Docker, run from a private Telegram bot.
   topics in the bot chat (ids kept in `bot/topics.json`).
 - **Control panel:** a Telegram Mini App (`/panel`, or the button next to the message box)
   with live status, a 24-hour player chart, CPU/memory, backups, worlds, logs and every
-  action. The bot serves it on `172.17.0.1:8095`; `deploy/panel` runs Caddy, which
-  gets a Let's Encrypt certificate for `panel.example.com` (the host's Traefik
+  action. It's a React app in `panel/`; the bot serves its JSON API on
+  `172.17.0.1:8095`. `deploy/panel` runs Caddy, which serves the built app, proxies
+  `/api` to the bot, and gets a Let's Encrypt certificate for `panel.example.com` (the host's Traefik
   passes that hostname through untouched). Only the owner's Telegram login is accepted.
   The panel turns on when `/srv/minecraft/panel/url` exists.
 - **Weekly job:** a systemd timer. If the world changed, it backs up, deletes backups older
@@ -25,6 +26,7 @@ Layout:
 
 - `deploy/`: compose file and systemd units
 - `bot/mcbot/`: the bot
+- `panel/`: the control panel (see `panel/README.md`)
 - `bot/tests/`: unit tests (`cd bot && python3 -m unittest discover -s tests`)
 - `docs/`: design and implementation plan
 

@@ -1,0 +1,11 @@
+.jobbar {
+  position: fixed; left: 8px; right: 8px; bottom: calc(var(--tabbar-height) + 8px); z-index: 10;
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px;
+  background: var(--tgui--secondary_bg_color); box-shadow: 0 4px 24px rgba(0, 0, 0, .18);
+}
+.jobbar-text { flex: 1; min-width: 0; }
+.jobbar-title { font-weight: 590; font-size: 15px; }
+.jobbar-step { color: var(--tgui--hint_color); font-size: 13px; }
+.jobbar-time { font-variant-numeric: tabular-nums; color: var(--tgui--hint_color); font-size: 13px; }
+.jobbar-result { bottom: calc(var(--tabbar-height) + 8px) !important; }
+.jobbar-result-text { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

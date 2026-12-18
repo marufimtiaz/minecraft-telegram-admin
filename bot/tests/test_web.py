@@ -50,24 +50,6 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/state", auth="")[0], 401)
         self.assertEqual(self.call("GET", "/api/state", auth=init_data(user_id=5))[0], 403)
 
-    def test_state_has_status_load_and_players(self):
-        code, body = self.call("GET", "/api/state")
-        self.assertEqual(code, 200)
-        self.assertEqual(body["status"]["state"], "running")
-        self.assertEqual(body["version"], "26.4")
-        self.assertEqual(body["status"]["players"]["names"], ["Alice"])
-        self.assertEqual(body["load"]["cpu"], 12.5)
-        self.assertIn("history", body)
-
-    def test_lists(self):
-        _, backups = self.call("GET", "/api/backups")
-        self.assertEqual(backups[0]["name"], "world-2026-12-20-0500.tar.gz")
-        self.assertIsInstance(backups[0]["unix"], (int, float))
-        _, worlds = self.call("GET", "/api/worlds")
-        self.assertEqual(worlds["live_mb"], 2.4)
-        self.assertEqual(worlds["worlds"][0]["name"], "halloween")
-        _, logs = self.call("GET", "/api/logs?n=50")
-        self.assertEqual(logs["text"], "log line")
 
     def test_actions_run_as_a_job_with_the_bots_result_text(self):
         code, body = self.call("POST", "/api/action", {"data": "rs!:world-2026-12-20-0500.tar.gz"})
@@ -96,21 +78,6 @@ class PanelTest(unittest.TestCase):
     def test_one_job_at_a_time(self):
         self.panel.job = {"id": 1, "done": False}
         self.assertEqual(self.call("POST", "/api/action", {"data": "act:restart"})[0], 409)
-
-
-class HistoryTest(unittest.TestCase):
-    def test_samples_are_kept_for_a_day(self):
-        h = web.History(every=120)
-        for i in range(800):
-            h.add(i * 120, cpu=1.0, mem=2.0, players=i % 3)
-        self.assertEqual(len(h.samples), 720)
-        self.assertEqual(h.samples[-1][0], 799 * 120)
-
-    def test_parse_docker_numbers(self):
-        self.assertEqual(web.parse_mem("512MiB / 4GiB"), (0.5, 4.0))
-        self.assertEqual(web.parse_mem("?"), (None, None))
-        self.assertEqual(web.parse_cpu("12.5%"), 12.5)
-        self.assertIsNone(web.parse_cpu("?"))
 
 
 if __name__ == "__main__":

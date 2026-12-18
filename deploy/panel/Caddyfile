@@ -8,6 +8,17 @@ panel.example.com {
 			disable_http_challenge
 		}
 	}
-	encode gzip
-	reverse_proxy host.docker.internal:8095
+	encode zstd gzip
+	handle /api/* {
+		reverse_proxy host.docker.internal:8095
+	}
+	handle {
+		root * /srv/site
+		# hashed assets never change; index.html must always be fresh
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header / Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
 }

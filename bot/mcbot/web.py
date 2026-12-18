@@ -1,6 +1,6 @@
-"""The control panel: a Telegram Mini App served to the owner over HTTPS.
+"""JSON API for the control panel (a Telegram Mini App; the app is in /panel).
 
-Caddy (deploy/panel) terminates TLS and proxies here. Every API call carries
+Caddy (deploy/panel) terminates TLS, serves the built app and proxies /api here. Every API call carries
 Telegram's signed initData; only the owner's account gets in. Actions reuse
 the bot's own button handlers, so chat and panel behave the same.
 """
@@ -9,12 +9,13 @@ import collections
 import hashlib
 import hmac
 import json
+import os
 import re
+import shutil
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 from . import format as fmt
 from .main import VERSION_RE, _version, handle, handle_callback
@@ -26,18 +27,18 @@ LOGIN_MAX_AGE = 86400
 UNITS = {"B": 1e-9, "KiB": 2**10 / 2**30, "kB": 1e3 / 2**30, "MiB": 2**20 / 2**30,
          "MB": 1e6 / 2**30, "GiB": 1.0, "GB": 1e9 / 2**30, "TiB": 2**10}
 
-# What the panel may ask for, and how the progress banner names it.
+# What the panel may ask for, and how it names the action while running and once done.
 ACTIONS = [
-    (r"act:restart", "Restarting the server"),
-    (r"/backup", "Backing up the world"),
-    (rf"up!:{VERSION_RE.pattern}", "Updating Minecraft"),
-    (r"rw:ok", "Starting a new world"),
-    (rf"rs!:{BACKUP_RE.pattern}", "Restoring a backup"),
-    (rf"bd!:{BACKUP_RE.pattern}", "Deleting a backup"),
-    (rf"ws!:{WORLD_RE.pattern}", "Switching worlds"),
-    (rf"wd!:{WORLD_RE.pattern}", "Deleting a world"),
-    (rf"kick:{NAME_RE.pattern}", "Kicking a player"),
-    (rf"rp!:{NAME_RE.pattern}", "Resetting a password"),
+    (r"act:restart", "Restarting the server", "Server restarted"),
+    (r"/backup", "Backing up the world", "Backup made"),
+    (rf"up!:{VERSION_RE.pattern}", "Updating Minecraft", "Minecraft updated"),
+    (r"rw:ok", "Starting a new world", "New world started"),
+    (rf"rs!:{BACKUP_RE.pattern}", "Restoring a backup", "Backup restored"),
+    (rf"bd!:{BACKUP_RE.pattern}", "Deleting a backup", "Backup deleted"),
+    (rf"ws!:{WORLD_RE.pattern}", "Switching worlds", "Switched worlds"),
+    (rf"wd!:{WORLD_RE.pattern}", "Deleting a world", "World deleted"),
+    (rf"kick:{NAME_RE.pattern}", "Kicking a player", "Player kicked"),
+    (rf"rp!:{NAME_RE.pattern}", "Resetting a password", "Password reset"),
 ]
 
 
@@ -172,21 +173,27 @@ class Panel:
         st = self.ops.status()
         cpu, mem = self.ops.stats() if st["state"] == "running" else ("?", "?")
         used, limit = parse_mem(mem)
+        try:
+            disk = shutil.disk_usage(self.ops.root)
+            disk = {"free_gb": round(disk.free / 1e9, 1), "total_gb": round(disk.total / 1e9, 1)}
+        except (AttributeError, OSError):
+            disk = None
         return {"status": st, "version": _version(self.state),
-                "load": {"cpu": parse_cpu(cpu), "mem": used, "mem_limit": limit},
+                "load": {"cpu": parse_cpu(cpu), "cores": os.cpu_count() or 1,
+                         "mem": used, "mem_limit": limit, "disk": disk},
                 "history": list(self.history.samples), "job": self.job,
                 "busy": self.ops.is_busy() if hasattr(self.ops, "is_busy") else False}
 
     # ---- actions ---------------------------------------------------------
 
     def start(self, data):
-        title = next((t for pat, t in ACTIONS if isinstance(data, str) and re.fullmatch(pat, data)), None)
-        if title is None:
+        titles = next((t for pat, *t in ACTIONS if isinstance(data, str) and re.fullmatch(pat, data)), None)
+        if titles is None:
             return 400, {"error": "That action isn't allowed."}
         with self._lock:
             if self.job and not self.job["done"]:
                 return 409, {"error": "Another action is still running."}
-            self.job = job = {"id": (self.job or {}).get("id", 0) + 1, "title": title, "data": data,
+            self.job = job = {"id": (self.job or {}).get("id", 0) + 1, "title": titles[0], "done_title": titles[1], "data": data,
                               "step": None, "started": self.clock(), "done": False,
                               "ok": None, "result": None}
         self.spawn(lambda: self._run(job))
@@ -208,9 +215,6 @@ class Panel:
         finally:
             self.ops.on_step = None
             job.update(done=True, finished=self.clock())
-
-
-PAGE = Path(__file__).with_name("panel.html")
 
 
 def serve(panel, host, port):
@@ -238,8 +242,6 @@ def serve(panel, host, port):
             self._send(code, out)
 
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
-                return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
             return self._api("GET")
 
         def do_POST(self):
