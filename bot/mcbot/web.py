@@ -12,9 +12,12 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import urllib.parse
+import zipfile
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import format as fmt
@@ -85,6 +88,60 @@ class Seen:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.data))
             tmp.replace(self.path)
+
+# summonable things that have no spawn egg
+SUMMON_EXTRAS = ["lightning_bolt", "tnt", "firework_rocket", "armor_stand", "item_frame", "boat", "minecart",
+                 "ender_dragon", "wither", "iron_golem", "snow_golem", "falling_block", "experience_orb"]
+
+
+def build_registries(root, version, run):
+    """Every item, mob, effect, enchantment, structure and biome of this Minecraft version, for the
+    panel's pickers. Asks the game itself (its data export, ~20 s once per version) and caches the result."""
+    cache = root / "registries" / f"{version}.json"
+    if cache.is_file():
+        return json.loads(cache.read_text())
+    data = root / "data"
+    bundler = next((p for p in (data / ".fabric" / "server" / f"{version}-server.jar",
+                                data / f"minecraft_server.{version}.jar") if p.is_file()), None)
+    if bundler is None:
+        raise RuntimeError(f"can't find the Minecraft {version} server jar")
+    code, image = run(["docker", "inspect", "-f", "{{.Config.Image}}", "mc"])
+    if code != 0:
+        raise RuntimeError(image)
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out = run(["docker", "run", "--rm", "--entrypoint", "java", "-w", "/work", "-v", f"{tmp}:/work",
+                         "-v", f"{bundler}:/server.jar:ro", image.strip(), "-Xmx1G",
+                         "-DbundlerMainClass=net.minecraft.data.Main", "-jar", "/server.jar",
+                         "--reports", "--output", "/work/out"])
+        report = Path(tmp) / "out" / "reports" / "registries.json"
+        if not report.is_file():
+            raise RuntimeError(f"the data export failed: {out[-300:]}")
+        reg = json.loads(report.read_text())
+
+    def ids(key):
+        return sorted(k.removeprefix("minecraft:") for k in reg[f"minecraft:{key}"]["entries"])
+
+    # enchantments, structures and biomes are data files inside the game jar (nested in the bundler)
+    with zipfile.ZipFile(bundler) as outer:
+        inner = next(n for n in outer.namelist() if re.fullmatch(r"META-INF/versions/.+/server-.+\.jar", n))
+        with zipfile.ZipFile(outer.open(inner)) as jar:
+            names = jar.namelist()
+
+    def files(folder):
+        prefix = f"data/minecraft/{folder}/"
+        return sorted(n[len(prefix):-5] for n in names
+                      if n.startswith(prefix) and n.endswith(".json") and "/" not in n[len(prefix):])
+
+    items = ids("item")
+    eggs = [i.removesuffix("_spawn_egg") for i in items if i.endswith("_spawn_egg")]
+    out = {"items": [i for i in items if i != "air"], "blocks": ids("block"), "effects": ids("mob_effect"),
+           "mobs": sorted(set(eggs + SUMMON_EXTRAS) & set(ids("entity_type"))),
+           "enchantments": files("enchantment"), "biomes": files("worldgen/biome"),
+           "structures": [f"#{t}" for t in files("tags/worldgen/structure") if not t.startswith(("on_", "cats_"))]
+                         + files("worldgen/structure")}
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(json.dumps(out))
+    return out
 
 
 def check_init_data(init_data, token, now=None, max_age=LOGIN_MAX_AGE):
@@ -176,6 +233,7 @@ class Panel:
         self.clock = clock
         self.job = None
         self._lock = threading.Lock()
+        self._registry_lock = threading.Lock()
 
     # ---- API -------------------------------------------------------------
 
@@ -211,6 +269,12 @@ class Panel:
                 return 200, {"current": current, "target": None, "error": str(err)}
         if route == ("GET", "/api/players"):
             return 200, self.get_players()
+        if route == ("GET", "/api/registries"):
+            with self._registry_lock:  # the first call for a version takes ~20 s; don't run it twice
+                try:
+                    return 200, build_registries(self.ops.root, _version(self.state), self.ops.run)
+                except (RuntimeError, OSError, ValueError, KeyError, StopIteration) as err:
+                    return 503, {"error": f"Couldn't read the game's item list: {err}"}
         if route == ("GET", "/api/game"):
             try:
                 rules = {r: self.ops.rcon(f"gamerule {r}").rsplit(" ", 1)[-1] for r in GAMERULES}

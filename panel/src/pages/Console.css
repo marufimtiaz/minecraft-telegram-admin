@@ -1,0 +1,35 @@
+.cmd { display: flex; flex-direction: column; gap: 10px; }
+.cmd-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
+form.cmd-row { grid-template-columns: 1fr auto; }
+.cmd-slash { font: 700 20px var(--mono); color: #3a3a3a; }
+.cmd-row .btn { padding-inline: 16px; }
+.cmd .field, .cmd-row .field { font-family: var(--mono); font-size: 15px; }
+/* suggestions read like the game's command hints: yellow-ish on black */
+.hints { list-style: none; display: block; margin: 0; padding: 4px; background: rgb(0 0 0 / .8); max-height: 220px; overflow: auto; }
+.hints button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: none;
+  font: 13px/1.35 var(--mono); color: #e0e0e0; cursor: pointer; }
+.hints button:hover, .hints button:focus-visible { background: rgb(255 255 255 / .1); color: #ffff55; outline: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 5px 10px; border: 0; background: #555; color: #fff; font: inherit; font-size: 14px; cursor: pointer;
+  box-shadow: inset 2px 2px 0 #777, inset -2px -2px 0 #333; }
+.cmd-out { margin-top: 12px; padding: 8px 10px; background: rgb(0 0 0 / .75); color: #e8e8e8; max-height: 220px; overflow: auto;
+  font: 12px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; display: flex; flex-direction: column; gap: 8px; }
+.cmd-echo { color: #8a8a8a; }
+.hints .hint-usage { padding: 4px 8px; font: 13px/1.35 var(--mono); color: #ffff55; }
+.hint-values { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 4px 4px; }
+.chip.on { background: var(--grass); box-shadow: inset 2px 2px 0 var(--grass-hi), inset -2px -2px 0 #2f5a14; }
+.chip-field { flex: 1 1 140px; padding: 5px 10px; font-size: 14px; }
+/* builder forms */
+.builder { display: flex; flex-direction: column; gap: 14px; }
+.builder-field { display: flex; flex-direction: column; gap: 6px; }
+.builder-field.inline { flex-direction: row; align-items: center; justify-content: space-between; }
+.builder-field.inline .btn { min-width: 84px; }
+.builder-label { font-weight: 600; font-size: 15px; color: #3a3a3a; }
+.builder-preview { margin-top: 0; color: #ffff55; }
+.picker { display: flex; flex-direction: column; gap: 6px; }
+.picker-note { font-size: 13px; color: #4a4a4a; }
+.picker-list { max-height: 210px; overflow: auto; background: rgb(0 0 0 / .8); padding: 4px; }
+.picker-list button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 7px 8px;
+  border: 0; background: none; color: #f0f0f0; font: inherit; font-size: 15px; cursor: pointer; }
+.picker-list button span { font: 11px var(--mono); color: #9a9a9a; align-self: center; }
+.picker-list button.on, .picker-list button:hover { background: rgb(255 255 255 / .12); color: #ffff55; }

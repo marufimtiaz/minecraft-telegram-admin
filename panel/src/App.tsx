@@ -5,6 +5,7 @@ import { ApiError } from './lib/api'
 import { useServerState } from './lib/queries'
 import { select } from './lib/telegram'
 import { Backups } from './pages/Backups'
+import { Console } from './pages/Console'
 import { Logs } from './pages/Logs'
 import { Overview } from './pages/Overview'
 import { Players } from './pages/Players'
@@ -17,6 +18,7 @@ const TABS = [
   { id: 'backups', text: 'Backups', icon: ICONS.backups },
   { id: 'worlds', text: 'Worlds', icon: ICONS.worlds },
   { id: 'logs', text: 'Logs', icon: ICONS.logs },
+  { id: 'console', text: 'Console', icon: ICONS.console },
 ] as const
 type Tab = (typeof TABS)[number]['id']
 
@@ -48,6 +50,7 @@ export function App() {
       backups: <Backups busy={state.busy} />,
       worlds: <Worlds busy={state.busy} />,
       logs: <Logs />,
+      console: <Console names={state.status.players?.names ?? []} />,
     }[tab]
   }
 

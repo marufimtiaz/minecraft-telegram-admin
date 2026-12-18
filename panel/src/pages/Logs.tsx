@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useCommand, useLogs } from '../lib/queries'
+import { useLogs } from '../lib/queries'
 import { Button, Loader } from '../ui'
 import './Logs.css'
 
@@ -66,40 +66,6 @@ function More({ lines }: { lines: string[] }) {
   )
 }
 
-// commands that stop the server, wipe things or hand out power ask first
-const RISKY = /^(stop|ban|ban-ip|op|deop|kill|clear|fill|clone|setblock|reload|save-off|whitelist off)\b/
-
-/** One field for both: "/command" runs on the server console, anything else is said in chat. */
-function Console() {
-  const command = useCommand()
-  const [text, setText] = useState('')
-  const [reply, setReply] = useState('')
-
-  async function send(e: React.FormEvent) {
-    e.preventDefault()
-    const t = text.trim()
-    if (!t) return
-    const cmd = t.startsWith('/')
-      ? t.slice(1)
-      : `tellraw @a ${JSON.stringify({ text: `[Server] ${t}`, color: 'yellow' })}`
-    const out = await command(cmd, RISKY.test(cmd) ? `Run /${cmd}?` : undefined)
-    if (out == null) return
-    setText('')
-    setReply(t.startsWith('/') ? out || 'Done.' : 'Sent to chat.')
-  }
-
-  return (
-    <form className="console" onSubmit={send}>
-      <div className="console-row">
-        <input className="field" value={text} onChange={(e) => setText(e.target.value)}
-          placeholder="Chat, or /command" aria-label="Chat message or server command" enterKeyHint="send" />
-        <button className="btn" type="submit">Send</button>
-      </div>
-      {reply && <div className="console-reply">{reply}</div>}
-    </form>
-  )
-}
-
 export function Logs() {
   const [lines, setLines] = useState(100)
   const [live, setLive] = useState(true)
@@ -149,7 +115,6 @@ export function Logs() {
         </div>
       )}
       {query && <div className="logs-count">{shown.length} matching lines</div>}
-      <Console />
     </div>
   )
 }

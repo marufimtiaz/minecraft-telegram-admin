@@ -1,6 +1,6 @@
 .hotbar { flex: none; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--night); }
 .hotbar-slots {
-  display: grid; grid-template-columns: repeat(5, 1fr); max-width: 420px; margin: 0 auto;
+  display: grid; grid-template-columns: repeat(6, 1fr); max-width: 420px; margin: 0 auto;
   background: rgb(0 0 0 / .55); box-shadow: 0 0 0 3px #000, inset 0 0 0 3px #4d4d4d;
   padding: 3px;
 }

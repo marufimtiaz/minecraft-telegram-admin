@@ -25,6 +25,12 @@ export const useJob = () =>
 
 export const usePlayerList = () => useQuery({ queryKey: ['players'], queryFn: () => api<PlayerList>('/api/players') })
 
+export type Registries = Record<import('../console/builders').ListName, string[]>
+
+/** Every item, mob, effect… of the running version. The first load after an update takes ~20 s. */
+export const useRegistries = () =>
+  useQuery({ queryKey: ['registries'], queryFn: () => api<Registries>('/api/registries'), staleTime: Infinity, retry: 1 })
+
 export const useGame = () => useQuery({ queryKey: ['game'], queryFn: () => api<Game>('/api/game') })
 
 /** Run a server console command; resolves to the server's reply. */

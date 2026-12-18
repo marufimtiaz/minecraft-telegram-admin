@@ -27,7 +27,8 @@ def stamp(hours_ago, prefix="world-"):
 
 
 class DemoOps:
-    root = Path(".")
+    # DEMO_ROOT may hold registries/<version>.json copied from a real server, for the console's pickers
+    root = Path(os.environ.get("DEMO_ROOT", "."))
 
     def __init__(self):
         self.names = ["Rafi", "Nadia", "Tanvir"]
@@ -37,6 +38,9 @@ class DemoOps:
                            {"name": stamp(1300), "size_mb": 41.2, "mtime": NOW - 1300 * 3600}]
         self.on_step = None
         self.game = {"difficulty": "easy", **{r: "true" for r in web.GAMERULES}, "keep_inventory": "false"}
+
+    def run(self, cmd):
+        return 1, "the demo has no docker"
 
     def rcon(self, cmd, **kw):
         """Just enough of the server console for the panel."""
@@ -52,6 +56,14 @@ class DemoOps:
             if len(words) > 2:
                 self.game[words[1]] = words[2]
             return f"Game rule {words[1]} is currently set to {self.game[words[1]]}"
+        if words[0] == "help":  # Minecraft runs the usages together with no separator
+            usages = {"give": ["/give <targets> <item> [<count>]"],
+                      "time": ["/time set (<time>|<timemarker>)", "/time add <time>", "/time query (time|gametime)"],
+                      "tp": ["/tp (<location>|<destination>|<targets>)"], "gamemode": ["/gamemode <gamemode> [<target>]"],
+                      "weather": ["/weather (clear|rain|thunder)"], "gamerule": ["/gamerule <rule> [<value>]"]}
+            if len(words) > 1:
+                return "".join(usages.get(words[1], []))
+            return "".join(u[0].split(" (")[0].split(" <")[0] + " ..." for u in usages.values())
         return f"Ran: {cmd}"
 
     def status(self):
