@@ -32,7 +32,7 @@ export const useRegistries = () =>
   useQuery({ queryKey: ['registries'], queryFn: () => api<Registries>('/api/registries'), staleTime: Infinity, retry: 1 })
 
 export type Recipe = {
-  out: string; n: number; how: 'craft' | 'smelt' | 'blast' | 'smoke' | 'campfire' | 'cut' | 'smith'
+  out: string; n: number; how: 'craft' | 'smelt' | 'blast' | 'smoke' | 'campfire' | 'cut' | 'smith' | 'brew'
   w?: number; grid?: (string | null)[]; in?: string[]; secs?: number; xp?: number
 }
 export type RecipeBook = { recipes: Recipe[]; tags: Record<string, string[]> }

@@ -10,16 +10,17 @@ import './Recipes.css'
 
 const STATION: Record<Recipe['how'], string> = {
   craft: 'Crafting table', smelt: 'Furnace', blast: 'Blast furnace', smoke: 'Smoker', campfire: 'Campfire',
-  cut: 'Stonecutter', smith: 'Smithing table',
+  cut: 'Stonecutter', smith: 'Smithing table', brew: 'Brewing stand',
 }
 const ORDER = Object.keys(STATION)
 const POPULAR = ['crafting_table', 'torch', 'chest', 'furnace', 'white_bed', 'iron_pickaxe', 'diamond_sword', 'shield', 'bow',
-  'bread', 'bookshelf', 'enchanting_table', 'anvil', 'piston', 'rail', 'glass', 'ladder', 'beacon']
+  'bread', 'bookshelf', 'enchanting_table', 'anvil', 'piston', 'rail', 'glass', 'ladder', 'beacon',
+  'potion[potion_contents=healing]', 'potion[potion_contents=night_vision]']
 const GIVE = BUILDERS.find((b) => b.short === 'Give items')!
 
 // a tint per material, so a grid reads at a glance without item pictures
 const TINTS: [RegExp, string][] = [
-  [/redstone/, 'red'], [/diamond|emerald|lapis|quartz|amethyst|prismarine/, 'gem'], [/iron|gold|copper|netherite|chain/, 'metal'],
+  [/potion/, 'potion'], [/redstone/, 'red'], [/diamond|emerald|lapis|quartz|amethyst|prismarine/, 'gem'], [/iron|gold|copper|netherite|chain/, 'metal'],
   [/plank|log|wood|stick|stem|bamboo|hyphae|slab|fence/, 'wood'], [/stone|cobble|deepslate|brick|andesite|diorite|granite|tuff|basalt/, 'stone'],
   [/wool|string|leather|paper|book|carpet/, 'cloth'],
 ]
@@ -52,7 +53,7 @@ function Slot({ ing, tags, onPick, n }: { ing: string | null; tags: RecipeBook['
  * `any` marks merged cooking recipes, where each input works on its own. */
 function RecipeView({ r, tags, onPick, any }: { r: Recipe; tags: RecipeBook['tags']; onPick: (id: string) => void; any?: boolean }) {
   let inputs: (string | null)[] = r.in ?? []
-  let cols = Math.min(3, inputs.length)
+  let cols = r.how === 'brew' ? 1 : Math.min(3, inputs.length)
   if (r.grid) { // pad the shape into the top left of a 3×3 grid, like the crafting table
     const w = r.w ?? 3, h = r.grid.length / w
     inputs = Array.from({ length: 9 }, (_, i) => (i % 3 < w && Math.floor(i / 3) < h ? r.grid![Math.floor(i / 3) * w + (i % 3)] : null))
@@ -73,18 +74,20 @@ function RecipeView({ r, tags, onPick, any }: { r: Recipe; tags: RecipeBook['tag
         {r.how === 'craft' && !r.grid && inputs.length > 1 && 'Any arrangement. '}
         {r.secs != null && `${r.secs} s${r.xp ? `, ${r.xp} XP` : ''}. `}
         {r.how === 'smith' && 'Template, item, then material. '}
+        {r.how === 'brew' && 'Ingredient on top, up to three bottles below. Burns blaze powder. '}
         {multi.map((i) => `${label(i, tags)}: ${options(i, tags).slice(0, 8).map((o) => pretty(o).toLowerCase()).join(', ')}${options(i, tags).length > 8 ? '…' : '.'} `)}
       </p>
     </div>
   )
 }
 
+const COOKING: Recipe['how'][] = ['smelt', 'blast', 'smoke', 'campfire']
+
 /** Cooking recipes that differ only in their input become one, listing every input that works. */
 function merge(ways: Recipe[]) {
   const out: { r: Recipe; any?: boolean }[] = []
   for (const r of ways) {
-    const same = r.how !== 'craft' && r.how !== 'smith' && r.how !== 'cut' &&
-      out.find((o) => o.r.how === r.how && o.r.secs === r.secs && o.r.xp === r.xp && o.r.n === r.n)
+    const same = COOKING.includes(r.how) && out.find((o) => o.r.how === r.how && o.r.secs === r.secs && o.r.xp === r.xp && o.r.n === r.n)
     if (same) { same.r = { ...same.r, in: [...same.r.in!, ...r.in!] }; same.any = true }
     else out.push({ r })
   }
@@ -156,7 +159,9 @@ export function Recipes({ names }: { names: string[] }) {
             <h1>{pretty(item)}</h1>
             <Button className="recipe-give" onClick={() => setGiving(true)}><PixelIcon art={ICON.chest} size={20} />Give</Button>
           </div>
-          {ways.length === 0 && <Empty title="Can't be crafted">It's found in the world, dropped by mobs or traded for.</Empty>}
+          {ways.length === 0 && (item === 'potion[potion_contents=water]'
+            ? <Empty title="Fill a glass bottle">Use an empty glass bottle on water or a filled cauldron.</Empty>
+            : <Empty title="Can't be crafted">It's found in the world, dropped by mobs or traded for.</Empty>)}
           {stations.map((how) => (
             <Panel key={how} title={STATION[how]}>
               {merge(ways.filter((w) => w.how === how)).map(({ r, any }, i) => <RecipeView key={i} r={r} any={any} tags={data.tags} onPick={open} />)}

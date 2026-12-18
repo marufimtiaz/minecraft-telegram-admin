@@ -17,5 +17,6 @@ span.rslot { cursor: default; }
 .rslot-n { position: absolute; right: 4px; bottom: 2px; font-size: 14px; }
 .rslot.wood { background: #8a6a3e; } .rslot.stone { background: #77777f; } .rslot.metal { background: #9a8f6e; }
 .rslot.gem { background: #3f8f8a; } .rslot.red { background: #9a3a32; } .rslot.cloth { background: #8f7f9a; }
+.rslot.potion { background: #7a4f9a; }
 .recipe-note { margin: 8px 2px 0; font-size: 13px; color: var(--ink-soft); }
 .recipe-note:empty { display: none; }

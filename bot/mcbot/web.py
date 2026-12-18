@@ -117,15 +117,19 @@ COOK = {"smelting": "smelt", "blasting": "blast", "smoking": "smoke", "campfire_
 
 
 def build_recipes(root, version):
-    """Every crafting, cooking, stonecutting and smithing recipe of this version, from the game's own
-    data files. Ingredients are compact strings: 'stick', '#planks' (any item with that tag) or
-    'coal|charcoal' (either one). Tags come resolved to their items."""
+    """Every crafting, cooking, stonecutting, smithing and brewing recipe of this version, from the
+    game's own data files. Ingredients are compact strings: 'stick', '#planks' (any item with that tag)
+    or 'coal|charcoal' (either one). A potion is named the way /give takes it:
+    'potion[potion_contents=strength]'. Tags come resolved to their items."""
     cache = root / "registries" / f"{version}-recipes.json"
     if cache.is_file():
         return json.loads(cache.read_text())
 
     def bare(x):
         return x.removeprefix("#").removeprefix("minecraft:")
+
+    def potion(x, contents):
+        return f"{bare(x)}[potion_contents={bare(contents)}]"
 
     def ing(x):
         if isinstance(x, list):
@@ -143,6 +147,11 @@ def build_recipes(root, version):
                 continue
             r = json.loads(jar.read(name))
             kind, res = r.get("type", "").removeprefix("minecraft:"), r.get("result")
+            if kind == "brewing":  # reagent on top, the potion it changes below; 20 s
+                into = r["output"]["components"]["minecraft:potion_contents"]["potion"]
+                recipes.append({"out": potion(r["output"]["id"], into), "n": 1, "how": "brew", "secs": 20,
+                                "in": [ing(r["reagent"]), potion(r["input"]["item"], r["input"]["potion_contents"]["potions"])]})
+                continue
             if not isinstance(res, dict):
                 continue
             out = {"out": bare(res.get("id") or res.get("item", "")), "n": res.get("count", 1)}

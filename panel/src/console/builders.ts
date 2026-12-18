@@ -223,7 +223,21 @@ export const COMMON: Record<ListName, string[]> = {
 }
 
 /** diamond_sword -> Diamond sword, #village -> Any village */
-export function pretty(id: string) {
+const BASE_POTIONS = ['awkward', 'mundane', 'thick']
+
+/** 'potion[potion_contents=long_swiftness]' → 'Potion of swiftness (long)', as /give spells a potion. */
+function prettyPotion(kind: string, p: string): string {
+  const name = kind === 'potion' ? 'Potion' : pretty(kind)
+  if (p === 'water') return kind === 'potion' ? 'Water bottle' : `${name.replace(/ potion$/, '')} water bottle`
+  // the game's own names: 'Awkward splash potion', 'Splash potion of swiftness'
+  if (BASE_POTIONS.includes(p)) return `${pretty(p)} ${name.toLowerCase()}`
+  const effect = p.replace(/^(long|strong)_/, '').replace(/_/g, ' ')
+  return `${name} of ${effect}${p.startsWith('strong_') ? ' II' : p.startsWith('long_') ? ' (long)' : ''}`
+}
+
+export function pretty(id: string): string {
+  const potion = /^(\w+)\[potion_contents=(\w+)\]$/.exec(id)
+  if (potion) return prettyPotion(potion[1], potion[2])
   const words = id.replace(/^#/, '').replace(/_/g, ' ')
   return (id.startsWith('#') ? `Any ${words}` : words[0].toUpperCase() + words.slice(1))
 }
