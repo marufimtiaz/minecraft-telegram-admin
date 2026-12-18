@@ -1,104 +1,138 @@
 import { useMemo, useState } from 'react'
-import { usePlayerList, useRegistries, useServerState } from '../lib/queries'
-import { Button } from '../ui'
-import { pretty, type Builder, type Field, type ListName, type Values } from './builders'
+import { usePlayerList, useRegistries } from '../lib/queries'
+import { Button, PlayerHead } from '../ui'
+import { COMMON, pretty, type Builder, type Field, type ListName, type Values } from './builders'
 
-/** Search box over one of the game's lists; free text still works if the list hasn't loaded. */
-function Picker({ list, value, onChange }: { list: ListName; value: string; onChange: (v: string) => void }) {
+/** The chosen value as a slot, one-tap common choices, and a search over the game's whole list. */
+function Picker({ list, value, optional, onChange }: { list: ListName; value: string; optional?: boolean; onChange: (v: string) => void }) {
   const { data, isPending, error } = useRegistries()
   const [query, setQuery] = useState('')
+  const all = data?.[list]
   const matches = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-    return (data?.[list] ?? []).filter((id) => words.every((w) => id.includes(w))).slice(0, 40)
-  }, [data, list, query])
+    return words.length && all ? all.filter((id) => words.every((w) => id.includes(w))).slice(0, 50) : []
+  }, [all, query])
+  const pick = (id: string) => { onChange(id); setQuery('') }
 
   return (
     <div className="picker">
-      <input className="field" value={query} onChange={(e) => setQuery(e.target.value)}
-        placeholder={value ? `${pretty(value)} (search to change)` : 'Search…'} aria-label="Search" />
-      {isPending && <div className="picker-note">Loading the game's list. The first time after an update takes about 20 seconds.</div>}
-      {error && (
-        <div className="picker-note">
-          {error.message}{' '}
-          <button type="button" className="chip" onClick={() => onChange(query.trim().replace(/ /g, '_'))}>Use “{query}”</button>
-        </div>
-      )}
-      {(query || !value) && matches.length > 0 && (
+      <div className="picker-chips">
+        {optional && <button type="button" className={`chip ${!value ? 'on' : ''}`} onClick={() => pick('')}>Everything</button>}
+        {COMMON[list].map((id) => (
+          <button key={id} type="button" className={`chip ${value === id ? 'on' : ''}`} onClick={() => pick(id)}>{pretty(id)}</button>
+        ))}
+        {value && !COMMON[list].includes(value) && <button type="button" className="chip on">{pretty(value)}</button>}
+      </div>
+      <input className="field picker-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+        placeholder={isPending ? 'Loading the full list…' : `Search all ${all?.length ?? ''} ${list}`} aria-label={`Search ${list}`} />
+      {error && <div className="picker-note">Couldn't load the list: {error.message}</div>}
+      {query && (
         <div className="picker-list">
           {matches.map((id) => (
-            <button key={id} type="button" className={id === value ? 'on' : ''} onClick={() => { onChange(id); setQuery('') }}>
+            <button key={id} type="button" className={id === value ? 'on' : ''} onClick={() => pick(id)}>
               {pretty(id)} <span>{id}</span>
             </button>
           ))}
+          {matches.length === 0 && (
+            <button type="button" onClick={() => pick(query.trim().toLowerCase().replace(/\s+/g, '_'))}>
+              Use “{query.trim()}” as typed <span>not in the list</span>
+            </button>
+          )}
         </div>
       )}
     </div>
   )
 }
 
-function Players({ value, all, onChange }: { value: string; all?: boolean; onChange: (v: string) => void }) {
+/** Player heads to tap; everyone and offline players too, or type any name. */
+function Players({ value, all, online, onChange }: { value: string; all?: boolean; online: string[]; onChange: (v: string) => void }) {
   const { data } = usePlayerList()
-  const { data: state } = useServerState()
-  const online = new Set(state?.status.players?.names ?? [])
-  const names = [...online, ...(data?.known ?? []).map((k) => k.name).filter((n) => !online.has(n))]
+  const [typing, setTyping] = useState(false)
+  const offline = (data?.known ?? []).map((k) => k.name).filter((n) => !online.includes(n))
+  const chip = (name: string, label = name, dim = false) => (
+    <button key={name} type="button" className={`chip player-chip ${value === name ? 'on' : ''} ${dim ? 'dim' : ''}`}
+      onClick={() => { onChange(name); setTyping(false) }}>
+      {name !== '@a' && <PlayerHead name={name} size={18} />}{label}
+    </button>
+  )
   return (
-    <div className="chips">
-      {all && <button type="button" className={`chip ${value === '@a' ? 'on' : ''}`} onClick={() => onChange('@a')}>Everyone</button>}
-      {names.map((n) => (
-        <button key={n} type="button" className={`chip ${value === n ? 'on' : ''}`} onClick={() => onChange(n)}>
-          {n}{online.has(n) ? '' : ' (offline)'}
-        </button>
-      ))}
-      <input className="field chip-field" value={value === '@a' || names.includes(value) ? '' : value}
-        onChange={(e) => onChange(e.target.value.trim())} placeholder="or type a name" aria-label="Player name" />
+    <div className="picker">
+      <div className="picker-chips">
+        {all && chip('@a', 'Everyone')}
+        {online.map((n) => chip(n))}
+        {offline.map((n) => chip(n, n, true))}
+        <button type="button" className={`chip ${typing ? 'on' : ''}`} onClick={() => setTyping(true)}>Other…</button>
+      </div>
+      {typing && <input className="field" autoFocus value={value} onChange={(e) => onChange(e.target.value.trim())}
+        placeholder="Player name" aria-label="Player name" autoCapitalize="off" />}
+      {online.length === 0 && !all && <div className="picker-note">Nobody is online. Offline players can't be targeted by most commands.</div>}
     </div>
   )
 }
 
-function Input({ f, value, set }: { f: Field; value: string; set: (v: string) => void }) {
+function Stepper({ f, value, set }: { f: Extract<Field, { kind: 'number' }>; value: string; set: (v: string) => void }) {
+  const n = Number(value) || 0
+  const clamp = (x: number) => String(Math.min(f.max, Math.max(f.min, x)))
+  return (
+    <div className="stepper">
+      <Button aria-label="Less" onClick={() => set(clamp(n - 1))}>−</Button>
+      <input className="field" type="number" inputMode="numeric" value={value} onChange={(e) => set(e.target.value)}
+        onBlur={() => set(clamp(n))} aria-label={f.label} />
+      <Button aria-label="More" onClick={() => set(clamp(n + 1))}>+</Button>
+      {f.presets?.map((p) => (
+        <button key={p} type="button" className={`chip ${n === p ? 'on' : ''}`} onClick={() => set(String(p))}>{p}</button>
+      ))}
+    </div>
+  )
+}
+
+function Input({ f, value, set, online }: { f: Field; value: string; set: (v: string) => void; online: string[] }) {
   switch (f.kind) {
-    case 'player': return <Players value={value} all={f.all} onChange={set} />
-    case 'pick': return <Picker list={f.list} value={value} onChange={set} />
-    case 'number':
-      return <input className="field" type="number" inputMode="numeric" min={f.min} max={f.max} value={value}
-        onChange={(e) => set(e.target.value)} />
+    case 'player': return <Players value={value} all={f.all} online={online} onChange={set} />
+    case 'pick': return <Picker list={f.list} value={value} optional={f.optional} onChange={set} />
+    case 'number': return <Stepper f={f} value={value} set={set} />
     case 'text': return <input className="field" value={value} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />
     case 'toggle':
-      return <Button on={value === 'true'} aria-pressed={value === 'true'} onClick={() => set(String(value !== 'true'))}>
-        {value === 'true' ? 'Yes' : 'No'}
-      </Button>
+      return <button type="button" className={`toggle ${value === 'true' ? 'on' : ''}`} aria-pressed={value === 'true'}
+        onClick={() => set(String(value !== 'true'))}>{value === 'true' ? 'On' : 'Off'}</button>
     case 'choice':
       return (
         <div className="btn-row">
-          {f.options.map(([v, label]) => <Button key={v} on={value === v} onClick={() => set(v)}>{label}</Button>)}
+          {f.options.map(([v, label]) => <Button key={v} on={value === v} aria-pressed={value === v} onClick={() => set(v)}>{label}</Button>)}
         </div>
       )
   }
 }
 
-/** A builder's form, the command it makes (so you learn it), and buttons to run or edit it. */
-export function BuilderForm({ b, onRun, onEdit }: { b: Builder; onRun: (cmds: string[]) => void; onEdit: (cmd: string) => void }) {
-  const [v, setV] = useState<Values>(() => Object.fromEntries(b.fields.map((f) => [f.key, f.def ?? ''])))
-  const missing = b.fields.some((f) => !f.optional && !v[f.key] && f.kind !== 'toggle')
+/** A builder's form with the command it makes always in view at the bottom. */
+export function BuilderForm({ b, online, onRun, onEdit }: {
+  b: Builder; online: string[]; onRun: (cmds: string[]) => void; onEdit: (cmd: string) => void
+}) {
+  const [v, setV] = useState<Values>(() => Object.fromEntries(b.fields.map((f) => [
+    f.key, f.def ?? (f.kind === 'player' ? online[0] ?? (f.all ? '@a' : '') : ''),
+  ])))
+  const missing = b.fields.find((f) => !f.optional && !v[f.key] && f.kind !== 'toggle')
   const cmds = missing ? [] : b.build(v)
+  const same = cmds.length > 1 && new Set(cmds).size === 1
 
   return (
     <div className="builder">
-      <p className="sheet-note">{b.about}</p>
-      {b.fields.map((f) => (
-        <label key={f.key} className={`builder-field ${f.kind === 'toggle' ? 'inline' : ''}`}>
-          <span className="builder-label">{f.label}</span>
-          <Input f={f} value={v[f.key]} set={(x) => setV((old) => ({ ...old, [f.key]: x }))} />
-        </label>
+      {b.fields.filter((f) => !f.showIf || f.showIf(v)).map((f) => (
+        <div key={f.key} className={`builder-field ${f.kind === 'toggle' ? 'inline' : ''}`}>
+          <span className="builder-label">{f.label}{f.optional && f.kind !== 'pick' ? <small> optional</small> : null}</span>
+          <Input f={f} value={v[f.key]} online={online} set={(x) => setV((old) => ({ ...old, [f.key]: x }))} />
+        </div>
       ))}
-      <div className="cmd-out builder-preview" aria-live="polite">
-        {missing ? 'Fill in the fields to see the command.'
-          : cmds.length > 1 && new Set(cmds).size === 1 ? `/${cmds[0]}\n(${cmds.length} times)`
-          : cmds.map((c) => `/${c}`).join('\n')}
-      </div>
-      <div className="btn-row">
-        <Button disabled={missing} onClick={() => onEdit(cmds[cmds.length - 1])}>Edit first</Button>
-        <Button disabled={missing} danger={b.risky} onClick={() => onRun(cmds)}>Run</Button>
+      <div className="builder-footer">
+        <div className="builder-preview" aria-live="polite">
+          {missing ? <span className="builder-missing">Choose {missing.label.toLowerCase()}</span>
+            : same ? <>/{cmds[0]} <span className="builder-times">×{cmds.length}</span></>
+            : cmds.map((c) => <div key={c}>/{c}</div>)}
+        </div>
+        <div className="builder-actions">
+          <Button disabled={!!missing} onClick={() => onEdit(cmds[cmds.length - 1])}>Edit</Button>
+          <Button disabled={!!missing} danger={b.risky} on={!b.risky} onClick={() => onRun(cmds)}>{b.risky ? "Run (asks first)" : "Run"}</Button>
+        </div>
       </div>
     </div>
   )

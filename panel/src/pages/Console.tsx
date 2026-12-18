@@ -6,7 +6,7 @@ import { BUILDERS, type Builder, type ListName } from '../console/builders'
 import { api } from '../lib/api'
 import { useCommand, useRegistries } from '../lib/queries'
 import { confirm } from '../lib/telegram'
-import { Button, Panel, SlotRow } from '../ui'
+import { PixelIcon } from '../ui'
 import './Console.css'
 
 // commands that stop the server, wipe things or hand out power ask first
@@ -92,93 +92,113 @@ function Suggestions({ text, names, onPick }: { text: string; names: string[]; o
   )
 }
 
+type Entry = { cmd: string; out: string; chat?: boolean }
+
 export function Console({ names }: { names: string[] }) {
   const command = useCommand()
-  const [cmd, setCmd] = useState('')
-  const [chat, setChat] = useState('')
-  const [history, setHistory] = useState<{ cmd: string; out: string }[]>([])
+  const [mode, setMode] = useState<'command' | 'chat'>('command')
+  const [text, setText] = useState('')
+  const [history, setHistory] = useState<Entry[]>([])
+  const [group, setGroup] = useState('All')
   const [open, setOpen] = useState<Builder | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const top = useRef<HTMLDivElement>(null)
   useRegistries() // start loading the game's lists early
 
-  function edit(text: string) {
+  function edit(cmd: string) {
     setOpen(null)
-    setCmd(text)
+    setMode('command')
+    setText(cmd)
     top.current?.scrollIntoView({ behavior: 'smooth' })
     input.current?.focus()
   }
 
   async function runAll(cmds: string[], ask: boolean) {
-    if (ask && !(await confirm(cmds.length > 1 ? `Run ${cmds.length} commands?\n/${cmds[0]}` : `Run /${cmds[0]}?`))) return
+    if (ask && !(await confirm(cmds.length > 1 ? `Run ${cmds.length} commands?\n/${cmds[0]}` : `Run /${cmds[0]}?`))) return false
     setOpen(null)
-    const results: { cmd: string; out: string }[] = []
-    for (const c of cmds) results.push({ cmd: c, out: (await command(c)) || 'Done.' })
-    setHistory((h) => [...results.reverse(), ...h].slice(0, 12))
+    const done: Entry[] = []
+    for (const c of cmds) done.push({ cmd: c, out: (await command(c)) || 'Done.' })
+    setHistory((h) => [...h, ...done].slice(-20))
     top.current?.scrollIntoView({ behavior: 'smooth' })
+    return true
   }
 
-  async function run(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault()
-    const c = cmd.trim().replace(/^\//, '')
-    if (!c) return
-    await runAll([c], RISKY.test(c))
-    setCmd('')
-  }
-
-  async function say(e: FormEvent) {
-    e.preventDefault()
-    const t = chat.trim()
+    const t = text.trim()
     if (!t) return
-    await command(`tellraw @a ${JSON.stringify({ text: `[Server] ${t}`, color: 'yellow' })}`)
-    setChat('')
+    if (mode === 'chat') {
+      await command(`tellraw @a ${JSON.stringify({ text: `[Server] ${t}`, color: 'yellow' })}`)
+      setHistory((h) => [...h, { cmd: t, out: '', chat: true }].slice(-20))
+      setText('')
+      return
+    }
+    const c = t.replace(/^\//, '')
+    if (await runAll([c], RISKY.test(c))) setText('')
   }
 
-  const groups = [...new Set(BUILDERS.map((b) => b.group))]
+  const groups = ['All', ...new Set(BUILDERS.map((b) => b.group))]
+  const shown = BUILDERS.filter((b) => group === 'All' || b.group === group)
   return (
     <>
       <div ref={top} />
-      <Panel title="Run a command" note="Type to see matching commands, how to write them, and values that fit.">
-        <form className="cmd" onSubmit={run}>
-          <div className="cmd-row">
-            <span className="cmd-slash" aria-hidden>/</span>
-            <input ref={input} className="field" value={cmd} onChange={(e) => setCmd(e.target.value.replace(/^\//, ''))}
-              placeholder="give @a diamond 3" aria-label="Server command" autoCapitalize="off" autoCorrect="off"
-              spellCheck={false} enterKeyHint="go" />
-            <button className="btn" type="submit">Run</button>
-          </div>
-          <Suggestions text={cmd} names={names} onPick={(t) => { setCmd(t); input.current?.focus() }} />
-        </form>
+      <section className="panel raised console">
+        <div className="console-tabs" role="tablist">
+          {(['command', 'chat'] as const).map((m) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? 'on' : ''}
+              onClick={() => { setMode(m); input.current?.focus() }}>
+              {m === 'command' ? 'Command' : 'Chat'}
+            </button>
+          ))}
+        </div>
         {history.length > 0 && (
-          <div className="cmd-out">
-            {history.map((h, i) => <div key={i}><span className="cmd-echo">/{h.cmd}</span>{'\n'}{h.out}</div>)}
+          <div className="chatlog" aria-live="polite">
+            {history.map((h, i) => h.chat
+              ? <div key={i} className="chatlog-say">[Server] {h.cmd}</div>
+              : (
+                <button key={i} type="button" className="chatlog-cmd" onClick={() => edit(h.cmd)} title="Tap to run again">
+                  <span>/{h.cmd}</span>{h.out}
+                </button>
+              ))}
           </div>
         )}
-      </Panel>
-
-      <Panel title="Say in chat" note="Every player sees it in yellow, from [Server].">
-        <form className="cmd-row" onSubmit={say}>
-          <input className="field" value={chat} onChange={(e) => setChat(e.target.value)} placeholder="Server restarts in 5 minutes"
-            aria-label="Chat message" enterKeyHint="send" />
-          <Button type="submit">Send</Button>
-        </form>
-      </Panel>
-
-      {groups.map((g) => (
-        <Panel key={g} title={g}>
-          <div className="slots">
-            {BUILDERS.filter((b) => b.group === g).map((b) => (
-              <SlotRow key={b.title} title={b.title} sub={b.about} onClick={() => setOpen(b)} />
-            ))}
+        <form className="cmd" onSubmit={submit}>
+          <div className="cmd-row">
+            {mode === 'command' && <span className="cmd-slash" aria-hidden>/</span>}
+            <input ref={input} className="field" value={text}
+              onChange={(e) => setText(mode === 'command' ? e.target.value.replace(/^\//, '') : e.target.value)}
+              placeholder={mode === 'command' ? 'type a command, e.g. time set day' : 'Message everyone'}
+              aria-label={mode === 'command' ? 'Server command' : 'Chat message'} autoCapitalize={mode === 'command' ? 'off' : 'sentences'}
+              autoCorrect={mode === 'command' ? 'off' : 'on'} spellCheck={mode === 'chat'} enterKeyHint={mode === 'command' ? 'go' : 'send'} />
+            <button className="btn" type="submit">{mode === 'command' ? 'Run' : 'Send'}</button>
           </div>
-        </Panel>
-      ))}
+          {mode === 'command' && <Suggestions text={text} names={names} onPick={(t) => { setText(t); input.current?.focus() }} />}
+        </form>
+      </section>
 
-      <Sheet open={open != null} onClose={() => setOpen(null)} title={open?.title}>
-        {open && <BuilderForm key={open.title} b={open} onRun={(c) => runAll(c, !!open.risky)} onEdit={edit} />}
+      <section className="panel raised">
+        <h2 className="panel-title">Quick commands</h2>
+        <div className="group-chips" role="tablist">
+          {groups.map((g) => (
+            <button key={g} type="button" role="tab" aria-selected={group === g} className={`chip ${group === g ? 'on' : ''}`}
+              onClick={() => setGroup(g)}>{g}</button>
+          ))}
+        </div>
+        <div className="tiles">
+          {shown.map((b) => (
+            <button key={b.title} type="button" className={`tile sunken ${b.risky ? 'risky' : ''}`} onClick={() => setOpen(b)}>
+              <PixelIcon art={b.icon} size={34} />
+              <span>{b.short}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <Sheet open={open != null} onClose={() => setOpen(null)}
+        title={open && <span className="sheet-head"><PixelIcon art={open.icon} size={30} />{open.title}</span>}>
+        {open && <p className="sheet-note">{open.about}</p>}
+        {open && <BuilderForm key={open.title} b={open} online={names} onRun={(c) => runAll(c, !!open.risky)} onEdit={edit} />}
       </Sheet>
     </>
   )
 }
-
-

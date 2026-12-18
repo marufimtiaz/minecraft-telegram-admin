@@ -60,14 +60,22 @@ export function Empty({ title, children, action }: { title: string; children?: R
 
 // ---- pixel art ------------------------------------------------------------------
 
-/** Draws a pixel grid: '#' cells in currentColor, '.' empty. */
+// colours for multi-colour pixel art; '#' is currentColor and '.' is empty
+const PALETTE: Record<string, string> = {
+  k: '#1d1d1d', w: '#f4f4f4', s: '#9a9a9a', S: '#5a5a5a', g: '#5d9c2f', G: '#3a6b1c', l: '#8fd14f',
+  r: '#d23a2e', R: '#8a1d16', y: '#f7d23b', o: '#e8902c', b: '#3f78e0', c: '#62e0d6', p: '#8e4fd6',
+  m: '#c77ef0', n: '#8a5a2b', N: '#5a3716', t: '#e3c48c', e: '#1f7a64',
+}
+
+/** Draws a pixel grid: '#' cells in currentColor, letters from PALETTE, '.' empty. */
 export function PixelIcon({ art, size = 26 }: { art: string; size?: number }) {
   const rows = art.trim().split('\n').map((r) => r.trim())
   const w = rows[0].length
   return (
     <svg width={size} height={(size * rows.length) / w} viewBox={`0 0 ${w} ${rows.length}`}
-      shapeRendering="crispEdges" aria-hidden fill="currentColor">
-      {rows.flatMap((r, y) => [...r].map((c, x) => (c === '#' ? <rect key={`${x},${y}`} x={x} y={y} width={1} height={1} /> : null)))}
+      shapeRendering="crispEdges" aria-hidden fill="currentColor" style={{ flex: 'none' }}>
+      {rows.flatMap((r, y) => [...r].map((c, x) => (c === '.' ? null
+        : <rect key={`${x},${y}`} x={x} y={y} width={1} height={1} fill={c === '#' ? undefined : PALETTE[c]} />)))}
     </svg>
   )
 }
