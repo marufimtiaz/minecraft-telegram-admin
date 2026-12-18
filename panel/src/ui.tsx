@@ -31,6 +31,21 @@ export function SlotRow({ icon, title, sub, side, onClick }: {
   )
 }
 
+/** A square inventory slot with a pixel icon (or any node) and a short label. on=false draws it unlit. */
+export function Tile({ icon, label, sub, on, danger, badge, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+  icon: string | ReactNode; label: ReactNode; sub?: ReactNode; on?: boolean; danger?: boolean; badge?: ReactNode
+}) {
+  const cls = ['tile sunken', on === true && 'on', on === false && 'off', danger && 'danger', className].filter(Boolean).join(' ')
+  return (
+    <button type="button" className={cls} {...props}>
+      {typeof icon === 'string' ? <PixelIcon art={icon} size={34} /> : icon}
+      <span>{label}</span>
+      {sub != null && <small>{sub}</small>}
+      {badge && <i className="tile-badge">{badge}</i>}
+    </button>
+  )
+}
+
 export function Meter({ label, value, pct }: { label: string; value: string; pct: number | null }) {
   const p = Math.max(0, Math.min(100, pct ?? 0))
   return (

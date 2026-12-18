@@ -4,7 +4,8 @@ import type { ServerState } from '../lib/api'
 import { checkUpdate, useAction } from '../lib/queries'
 import { alert, notify } from '../lib/telegram'
 import { uptime } from '../lib/time'
-import { Button, Meter, Panel } from '../ui'
+import { ICON } from '../icons'
+import { Meter, Panel, PlayerHead, Tile } from '../ui'
 import { GameSettings } from './GameSettings'
 
 const STATE_LABEL: Record<string, string> = { running: 'Online', restarting: 'Restarting', exited: 'Offline', stopped: 'Offline' }
@@ -12,6 +13,7 @@ const STATE_LABEL: Record<string, string> = { running: 'Online', restarting: 'Re
 export function Overview({ state }: { state: ServerState }) {
   const { run } = useAction()
   const [checking, setChecking] = useState(false)
+  const [copied, setCopied] = useState(false)
   const { status, load } = state
   const up = status.state === 'running'
   const players = status.players
@@ -37,6 +39,8 @@ export function Overview({ state }: { state: ServerState }) {
     if (!state.address) return
     await navigator.clipboard?.writeText(state.address)
     notify('success')
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
   }
 
   return (
@@ -51,8 +55,8 @@ export function Overview({ state }: { state: ServerState }) {
         </div>
         {state.address && (
           <div className="hero-line">
-            <button type="button" className="copy" onClick={copyAddress} aria-label={`Copy ${state.address}`}>
-              {state.address}
+            <button type="button" className="chip copy" onClick={copyAddress} aria-label={`Copy ${state.address}`}>
+              {copied ? 'Copied' : state.address}
             </button>
           </div>
         )}
@@ -60,7 +64,12 @@ export function Overview({ state }: { state: ServerState }) {
 
       {up && players && (
         <Panel title={`${players.online} of ${players.max} playing`}
-          note={players.names.length ? players.names.join(', ') : 'Nobody online right now.'}>
+          note={players.names.length ? undefined : 'Nobody online right now.'}>
+          {players.names.length > 0 && (
+            <div className="online-heads">
+              {players.names.map((n) => <span key={n}><PlayerHead name={n} size={28} />{n}</span>)}
+            </div>
+          )}
           <PlayersChart history={state.history} />
         </Panel>
       )}
@@ -80,31 +89,18 @@ export function Overview({ state }: { state: ServerState }) {
         )}
       </Panel>
 
-      <Panel title="Server" note="Restarting disconnects everyone for about a minute.">
-        <div className="btn-stack">
-          <div className="btn-row">
-            <Button disabled={state.busy}
-              onClick={() => run('act:restart', 'Restart the server? Players are disconnected for about a minute.')}>
-              Restart
-            </Button>
-            <Button disabled={state.busy} onClick={() => run('/backup')}>Back up</Button>
-          </div>
-          <Button disabled={state.busy || checking} onClick={update}>
-            {checking ? 'Checking…' : 'Check for updates'}
-          </Button>
+      <Panel title="Server" note={state.busy ? 'Busy with another job. Wait for it to finish.' : 'Restarting disconnects everyone for about a minute. A new world archives the current one; switch back under Worlds.'}>
+        <div className="tiles two">
+          <Tile icon={ICON.restart} label="Restart" disabled={state.busy}
+            onClick={() => run('act:restart', 'Restart the server? Players are disconnected for about a minute.')} />
+          <Tile icon={ICON.chest} label="Back up now" disabled={state.busy} onClick={() => run('/backup')} />
+          <Tile icon={ICON.update} label={checking ? 'Checking…' : 'Check for updates'} disabled={state.busy || checking} onClick={update} />
+          <Tile icon={ICON.tree} label="New world" danger disabled={state.busy}
+            onClick={() => run('rw:ok', 'Start a new world? The current one is archived and players join a freshly generated world.')} />
         </div>
       </Panel>
 
       {up && <GameSettings />}
-
-      <Panel title="New world" note="The current world is archived, not deleted. You can switch back to it under Worlds.">
-        <div className="btn-stack">
-          <Button danger disabled={state.busy}
-            onClick={() => run('rw:ok', 'Start a new world? The current one is archived and players join a freshly generated world.')}>
-            Start a new world
-          </Button>
-        </div>
-      </Panel>
     </>
   )
 }

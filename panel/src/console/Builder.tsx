@@ -105,12 +105,13 @@ function Input({ f, value, set, online }: { f: Field; value: string; set: (v: st
 }
 
 /** A builder's form with the command it makes always in view at the bottom. */
-export function BuilderForm({ b, online, onRun, onEdit }: {
-  b: Builder; online: string[]; onRun: (cmds: string[]) => void; onEdit: (cmd: string) => void
+export function BuilderForm({ b, online, onRun, onEdit, initial }: {
+  b: Builder; online: string[]; onRun: (cmds: string[]) => void; onEdit?: (cmd: string) => void; initial?: Values
 }) {
-  const [v, setV] = useState<Values>(() => Object.fromEntries(b.fields.map((f) => [
-    f.key, f.def ?? (f.kind === 'player' ? online[0] ?? (f.all ? '@a' : '') : ''),
-  ])))
+  const [v, setV] = useState<Values>(() => ({
+    ...Object.fromEntries(b.fields.map((f) => [f.key, f.def ?? (f.kind === 'player' ? online[0] ?? (f.all ? '@a' : '') : '')])),
+    ...initial,
+  }))
   const missing = b.fields.find((f) => !f.optional && !v[f.key] && f.kind !== 'toggle')
   const cmds = missing ? [] : b.build(v)
   const same = cmds.length > 1 && new Set(cmds).size === 1
@@ -130,7 +131,7 @@ export function BuilderForm({ b, online, onRun, onEdit }: {
             : cmds.map((c) => <div key={c}>/{c}</div>)}
         </div>
         <div className="builder-actions">
-          <Button disabled={!!missing} onClick={() => onEdit(cmds[cmds.length - 1])}>Edit</Button>
+          {onEdit && <Button disabled={!!missing} onClick={() => onEdit(cmds[cmds.length - 1])}>Edit</Button>}
           <Button disabled={!!missing} danger={b.risky} on={!b.risky} onClick={() => onRun(cmds)}>{b.risky ? "Run (asks first)" : "Run"}</Button>
         </div>
       </div>

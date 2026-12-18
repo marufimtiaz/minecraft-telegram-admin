@@ -1,18 +1,21 @@
+import { ICON } from '../icons'
 import { useCommand, useGame } from '../lib/queries'
-import { Button, Loader, Panel, SlotRow } from '../ui'
+import { Loader, Panel, Tile } from '../ui'
 
-const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard']
-const RULES: Record<string, string> = {
-  keep_inventory: 'Keep items on death',
-  advance_time: 'Day and night cycle',
-  advance_weather: 'Weather changes',
-  spawn_mobs: 'Mobs spawn',
-  mob_griefing: 'Mobs break blocks',
-  pvp: 'Players can hurt each other',
-  fall_damage: 'Fall damage',
-  spawn_phantoms: 'Phantoms at night',
-  immediate_respawn: 'Skip the death screen',
-}
+const DIFFICULTIES = [
+  ['peaceful', 'Peaceful', ICON.heart], ['easy', 'Easy', ICON.mob], ['normal', 'Normal', ICON.sword], ['hard', 'Hard', ICON.skull],
+] as const
+const RULES = [
+  ['keep_inventory', 'Keep items on death', ICON.chest],
+  ['advance_time', 'Day and night', ICON.sun],
+  ['advance_weather', 'Weather changes', ICON.rain],
+  ['spawn_mobs', 'Mobs spawn', ICON.mob],
+  ['mob_griefing', 'Mobs break blocks', ICON.tnt],
+  ['pvp', 'Players hurt players', ICON.sword],
+  ['fall_damage', 'Fall damage', ICON.feather],
+  ['spawn_phantoms', 'Phantoms', ICON.moon],
+  ['immediate_respawn', 'Skip death screen', ICON.bed],
+] as const
 
 /** Difficulty and common game rules, applied instantly over the console. */
 export function GameSettings() {
@@ -20,24 +23,24 @@ export function GameSettings() {
   const command = useCommand()
 
   return (
-    <Panel title="Game rules" note={error ? error.message : 'Changes apply right away, no restart needed.'}>
+    <Panel title="Game rules" note={error ? error.message : 'Tap to switch. Changes apply right away, no restart needed.'}>
       {isPending ? <Loader /> : data && (
         <div className="slots">
-          <div className="btn-row" role="group" aria-label="Difficulty">
-            {DIFFICULTIES.map((d) => (
-              <Button key={d} on={data.difficulty === d} aria-pressed={data.difficulty === d}
-                onClick={() => command(`difficulty ${d}`)}>
-                {d[0].toUpperCase() + d.slice(1)}
-              </Button>
+          <div className="tiles four" role="radiogroup" aria-label="Difficulty">
+            {DIFFICULTIES.map(([d, label, icon]) => (
+              <Tile key={d} icon={icon} label={label} on={data.difficulty === d} role="radio" aria-checked={data.difficulty === d}
+                onClick={() => command(`difficulty ${d}`)} />
             ))}
           </div>
-          {Object.entries(RULES).map(([rule, label]) => {
-            const on = data.rules[rule] === 'true'
-            return (
-              <SlotRow key={rule} title={label} onClick={() => command(`gamerule ${rule} ${!on}`)}
-                side={<span className={`toggle ${on ? 'on' : ''}`}>{on ? 'On' : 'Off'}</span>} />
-            )
-          })}
+          <div className="tiles">
+            {RULES.map(([rule, label, icon]) => {
+              const on = data.rules[rule] === 'true'
+              return (
+                <Tile key={rule} icon={icon} label={label} sub={on ? 'On' : 'Off'} on={on} role="switch" aria-checked={on}
+                  onClick={() => command(`gamerule ${rule} ${!on}`)} />
+              )
+            })}
+          </div>
         </div>
       )}
     </Panel>

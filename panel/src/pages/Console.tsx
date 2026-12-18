@@ -6,7 +6,7 @@ import { BUILDERS, type Builder, type ListName } from '../console/builders'
 import { api } from '../lib/api'
 import { useCommand, useRegistries } from '../lib/queries'
 import { confirm } from '../lib/telegram'
-import { PixelIcon } from '../ui'
+import { PixelIcon, Tile } from '../ui'
 import './Console.css'
 
 // commands that stop the server, wipe things or hand out power ask first
@@ -186,10 +186,7 @@ export function Console({ names }: { names: string[] }) {
         </div>
         <div className="tiles">
           {shown.map((b) => (
-            <button key={b.title} type="button" className={`tile sunken ${b.risky ? 'risky' : ''}`} onClick={() => setOpen(b)}>
-              <PixelIcon art={b.icon} size={34} />
-              <span>{b.short}</span>
-            </button>
+            <Tile key={b.title} icon={b.icon} label={b.short} danger={b.risky} onClick={() => setOpen(b)} />
           ))}
         </div>
       </section>

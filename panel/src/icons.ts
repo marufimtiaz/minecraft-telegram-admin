@@ -243,4 +243,85 @@ export const ICON = {
     wwwwwwww
     wwwwwwww
     ........`,
+  restart: `
+    ..llll.l
+    .l....ll
+    l....lll
+    l.......
+    l......l
+    l......l
+    .l....l.
+    ..llll..`,
+  update: `
+    ...ll...
+    ..llll..
+    .llllll.
+    llllllll
+    ..llll..
+    ..llll..
+    ..llll..
+    ..llll..`,
+  tnt: `
+    ...k....
+    ...k....
+    rrrrrrrr
+    rRrRrRrR
+    wwwwwwww
+    wkwkkwkw
+    rrrrrrrr
+    rRrRrRrR`,
+  feather: `
+    ......ww
+    ....wwww
+    ...wwwsw
+    ..wwwsw.
+    .wwwsw..
+    .wwsw...
+    .s......
+    s.......`,
+  moon: `
+    ..yyy...
+    .yyy....
+    yyy.....
+    yyy.....
+    yyy.....
+    yyy.....
+    .yyy....
+    ..yyy...`,
+  key: `
+    ........
+    .yyy....
+    y...y...
+    y...yyyy
+    y...y.y.
+    .yyy..yy
+    ........
+    ........`,
+  crown: `
+    ........
+    y..y..y.
+    yy.y.yy.
+    yyyyyyy.
+    yryybyy.
+    yyyyyyy.
+    ........
+    ........`,
+  boot: `
+    ..nnn...
+    ..nnn...
+    ..nnn...
+    ..nnn...
+    ..nnnnn.
+    .nnnnnnn
+    .NNNNNNN
+    ........`,
+  trash: `
+    ...SS...
+    SSSSSSSS
+    .ssssss.
+    .sSsSsS.
+    .sSsSsS.
+    .sSsSsS.
+    .sSsSsS.
+    ..ssss..`,
 }
