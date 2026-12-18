@@ -46,6 +46,20 @@ export function Tile({ icon, label, sub, on, danger, badge, className, ...props 
   )
 }
 
+/** A row of tabs that switches what a page shows. */
+export function Switch<T extends string>({ options, value, onChange, label }: {
+  options: readonly (readonly [T, string])[]; value: T; onChange: (v: T) => void; label: string
+}) {
+  return (
+    <div className="switch" role="tablist" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={v} type="button" role="tab" aria-selected={value === v} className={value === v ? 'on' : ''}
+          onClick={() => onChange(v)}>{text}</button>
+      ))}
+    </div>
+  )
+}
+
 export function Meter({ label, value, pct }: { label: string; value: string; pct: number | null }) {
   const p = Math.max(0, Math.min(100, pct ?? 0))
   return (

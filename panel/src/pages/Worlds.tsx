@@ -22,9 +22,10 @@ export function Worlds({ busy }: { busy: boolean }) {
   if (isPending || !data) return <div className="center"><Loader /></div>
   return (
     <>
-      <Panel>
+      <Panel note="A new world archives the current one first, so you can switch back to it here.">
         <div className="feature">
-          <span className="feature-icon sunken"><PixelIcon art={ICON.block} size={40} /></span>
+          <Tile icon={ICON.tree} label="New world" danger disabled={busy}
+            onClick={() => run('rw:ok', 'Start a new world? The current one is archived and players join a freshly generated world.')} />
           <div className="feature-text">
             <strong>Current world</strong>
             <span>What players join right now, <span className="num">{data.live_mb.toFixed(0)} MB</span> on disk.</span>

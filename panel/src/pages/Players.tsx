@@ -69,7 +69,7 @@ export function Players({ state }: { state: ServerState }) {
           <div className="tiles">
             {p.names.map((n) => (
               <Tile key={n} icon={<PlayerHead name={n} size={44} />} label={n} badge={badge(n)}
-                sub={known.get(n) ? `${played(known.get(n)!.secs)} played` : undefined} onClick={() => setSelected(n)} />
+                sub={known.get(n) ? `${played(known.get(n)!.secs)} here` : undefined} onClick={() => setSelected(n)} />
             ))}
           </div>
         )}
@@ -77,7 +77,7 @@ export function Players({ state }: { state: ServerState }) {
 
       {offline.length > 0 && (
         <Panel title="Offline">
-          <div className="slots offline">{offline.map((k) => row(k.name, `seen ${ago(k.last)}, ${played(k.secs)} played`))}</div>
+          <div className="slots offline">{offline.map((k) => row(k.name, `seen ${ago(k.last)}, ${played(k.secs)} in this world`))}</div>
         </Panel>
       )}
 
@@ -102,7 +102,7 @@ export function Players({ state }: { state: ServerState }) {
           <>
             <p className="sheet-note">
               {isOnline ? 'Online now' : info ? `Last seen ${ago(info.last)}` : 'Offline'}
-              {info && `, ${played(info.secs)} played`}.
+              {info && `, ${played(info.secs)} played in this world`}.
               {ops.has(selected) && ' Operator.'}{banned.has(selected) && ' Banned.'}
             </p>
             {isOnline && (

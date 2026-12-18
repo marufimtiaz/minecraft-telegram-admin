@@ -6,7 +6,6 @@ import { alert, notify } from '../lib/telegram'
 import { uptime } from '../lib/time'
 import { ICON } from '../icons'
 import { Meter, Panel, PlayerHead, Tile } from '../ui'
-import { GameSettings } from './GameSettings'
 
 const STATE_LABEL: Record<string, string> = { running: 'Online', restarting: 'Restarting', exited: 'Offline', stopped: 'Offline' }
 
@@ -89,18 +88,14 @@ export function Overview({ state }: { state: ServerState }) {
         )}
       </Panel>
 
-      <Panel title="Server" note={state.busy ? 'Busy with another job. Wait for it to finish.' : 'Restarting disconnects everyone for about a minute. A new world archives the current one; switch back under Worlds.'}>
-        <div className="tiles two">
+      <Panel title="Server" note={state.busy ? 'Busy with another job. Wait for it to finish.' : 'Restarting disconnects everyone for about a minute.'}>
+        <div className="tiles">
           <Tile icon={ICON.restart} label="Restart" disabled={state.busy}
             onClick={() => run('act:restart', 'Restart the server? Players are disconnected for about a minute.')} />
           <Tile icon={ICON.chest} label="Back up now" disabled={state.busy} onClick={() => run('/backup')} />
           <Tile icon={ICON.update} label={checking ? 'Checking…' : 'Check for updates'} disabled={state.busy || checking} onClick={update} />
-          <Tile icon={ICON.tree} label="New world" danger disabled={state.busy}
-            onClick={() => run('rw:ok', 'Start a new world? The current one is archived and players join a freshly generated world.')} />
         </div>
       </Panel>
-
-      {up && <GameSettings />}
     </>
   )
 }

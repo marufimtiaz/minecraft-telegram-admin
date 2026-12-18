@@ -4,28 +4,25 @@ import { JobBar } from './components/JobBar'
 import { ApiError } from './lib/api'
 import { useServerState } from './lib/queries'
 import { select } from './lib/telegram'
-import { Backups } from './pages/Backups'
-import { Console } from './pages/Console'
-import { Logs } from './pages/Logs'
+import { Console, type ConsoleView } from './pages/Console'
 import { Overview } from './pages/Overview'
 import { Players } from './pages/Players'
 import { Recipes } from './pages/Recipes'
-import { Worlds } from './pages/Worlds'
+import { World } from './pages/World'
 import { Button, Empty, ICONS, Loader } from './ui'
 
 const TABS = [
   { id: 'overview', text: 'Server', icon: ICONS.server },
   { id: 'players', text: 'Players', icon: ICONS.players },
-  { id: 'backups', text: 'Backups', icon: ICONS.backups },
-  { id: 'worlds', text: 'Worlds', icon: ICONS.worlds },
-  { id: 'logs', text: 'Logs', icon: ICONS.logs },
-  { id: 'recipes', text: 'Recipes', icon: ICONS.recipes },
+  { id: 'world', text: 'World', icon: ICONS.worlds },
   { id: 'console', text: 'Console', icon: ICONS.console },
+  { id: 'recipes', text: 'Recipes', icon: ICONS.recipes },
 ] as const
 type Tab = (typeof TABS)[number]['id']
 
 export function App() {
   const [tab, setTab] = useState<Tab>('overview')
+  const [consoleView, setConsoleView] = useState<ConsoleView>('commands')
   const main = useRef<HTMLElement>(null)
   const { data: state, error, isPending, refetch } = useServerState()
   useEffect(() => { if (state?.name) document.title = state.name }, [state?.name])
@@ -49,17 +46,15 @@ export function App() {
     page = {
       overview: <Overview state={state} />,
       players: <Players state={state} />,
-      backups: <Backups busy={state.busy} />,
-      worlds: <Worlds busy={state.busy} />,
-      logs: <Logs />,
+      world: <World state={state} />,
       recipes: <Recipes names={state.status.players?.names ?? []} />,
-      console: <Console names={state.status.players?.names ?? []} />,
+      console: <Console names={state.status.players?.names ?? []} view={consoleView} onView={setConsoleView} />,
     }[tab]
   }
 
   return (
     <div className="app">
-      <main ref={main} className={tab === 'logs' ? 'page fill' : 'page'}>{page}</main>
+      <main ref={main} className={tab === 'console' && consoleView === 'log' ? 'page fill' : 'page'}>{page}</main>
       <JobBar />
       <Hotbar tabs={TABS} value={tab}
         onChange={(id) => { select(); setTab(id); main.current?.scrollTo(0, 0) }} />

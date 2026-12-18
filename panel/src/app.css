@@ -205,3 +205,13 @@ button.toggle { border: 0; font: inherit; font-size: 14px; cursor: pointer; min-
 .feature-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .feature-text strong { font-size: 18px; font-weight: 600; }
 .feature-text > span { font-size: 14px; color: var(--ink-soft); }
+
+/* page-level tabs: the selected one is a raised panel tab, the rest sunken */
+.switch { flex: none; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 6px; margin: 0 var(--px); }
+.switch button {
+  padding: 9px 4px 7px; border: 0; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+  background: #3a3d4c; color: var(--on-night-soft); box-shadow: inset 0 0 0 2px #000;
+}
+.switch button.on { background: var(--panel); color: var(--ink);
+  box-shadow: inset var(--px) var(--px) 0 var(--panel-hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--panel-lo), 0 0 0 2px #000; }
+.switch button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }

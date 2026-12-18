@@ -6,7 +6,8 @@ import { BUILDERS, type Builder, type ListName } from '../console/builders'
 import { api } from '../lib/api'
 import { useCommand, useRegistries } from '../lib/queries'
 import { confirm } from '../lib/telegram'
-import { PixelIcon, Tile } from '../ui'
+import { PixelIcon, Switch, Tile } from '../ui'
+import { Logs } from './Logs'
 import './Console.css'
 
 // commands that stop the server, wipe things or hand out power ask first
@@ -94,7 +95,10 @@ function Suggestions({ text, names, onPick }: { text: string; names: string[]; o
 
 type Entry = { cmd: string; out: string; chat?: boolean }
 
-export function Console({ names }: { names: string[] }) {
+const VIEWS = [['commands', 'Commands'], ['log', 'Log']] as const
+export type ConsoleView = (typeof VIEWS)[number][0]
+
+export function Console({ names, view, onView }: { names: string[]; view: ConsoleView; onView: (v: ConsoleView) => void }) {
   const command = useCommand()
   const [mode, setMode] = useState<'command' | 'chat'>('command')
   const [text, setText] = useState('')
@@ -137,11 +141,14 @@ export function Console({ names }: { names: string[] }) {
     if (await runAll([c], RISKY.test(c))) setText('')
   }
 
+  if (view === 'log') return <><Switch options={VIEWS} value={view} onChange={onView} label="Console" /><Logs /></>
+
   const groups = ['All', ...new Set(BUILDERS.map((b) => b.group))]
   const shown = BUILDERS.filter((b) => group === 'All' || b.group === group)
   return (
     <>
       <div ref={top} />
+      <Switch options={VIEWS} value={view} onChange={onView} label="Console" />
       <section className="panel raised console">
         <div className="console-tabs" role="tablist">
           {(['command', 'chat'] as const).map((m) => (
