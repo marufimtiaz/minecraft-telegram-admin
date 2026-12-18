@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import format as fmt
 from .ops import BusyError, Ops
-from .rcon import rcon_command
+from .rcon import Rcon
 from .telegram import Telegram
 from .versions import DEFAULT_MODS, UpgradeCheckError, find_upgrade, parse_mods, read_env, read_version
 
@@ -281,7 +281,7 @@ def _setup(wait_for_lock=False):
     root = Path(os.environ.get("MC_ROOT", "/srv/minecraft"))
     secrets = root / "secrets"
     password = (secrets / "rcon_password").read_text().strip()
-    ops = Ops(root, functools.partial(rcon_command, password=password), wait_for_lock=wait_for_lock)
+    ops = Ops(root, Rcon(password), wait_for_lock=wait_for_lock)
     tg = Telegram((secrets / "telegram_token").read_text().strip())
     owner = int((secrets / "owner_id").read_text().strip())
     return root, ops, tg, owner

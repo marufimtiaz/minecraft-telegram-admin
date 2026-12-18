@@ -2,10 +2,12 @@
 
 import socket
 import struct
+import threading
 
 AUTH = 3
 COMMAND = 2
 SENTINEL = 200  # unknown type; Minecraft answers 'Unknown request'
+AUTH_FAILED = "RCON authentication failed"
 
 
 class RconError(Exception):
@@ -34,23 +36,69 @@ def _recv(sock):
     return req_id, ptype, data[8:-2].decode(errors="replace")
 
 
-def rcon_command(cmd, password, host="127.0.0.1", port=25575, timeout=10.0):
-    """Run one command over RCON and return the server's reply text."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:
-            _send(sock, 1, AUTH, password)
-            req_id, _, _ = _recv(sock)
-            if req_id == -1:
-                raise RconError("RCON authentication failed")
-            _send(sock, 2, COMMAND, cmd)
-            # Long replies arrive in several packets. Send a second, invalid packet:
-            # its answer (id 3) marks the end of the command's reply.
-            _send(sock, 3, SENTINEL, "")
-            body = ""
-            while True:
-                req_id, _, part = _recv(sock)
-                if req_id == 3:
-                    return body
+class Rcon:
+    """Runs commands over one kept-open RCON connection.
+
+    The server logs every new connection, so the bot reuses one instead of
+    reconnecting for each status check. Safe to call from several threads.
+    """
+
+    def __init__(self, password, host="127.0.0.1", port=25575, connect=socket.create_connection):
+        self.password, self.addr, self.connect = password, (host, port), connect
+        self.sock = None
+        self.next_id = 1
+        self.lock = threading.Lock()
+
+    def __call__(self, cmd, timeout=10.0):
+        with self.lock:
+            reused = self.sock is not None
+            try:
+                return self._run(cmd, timeout)
+            except (OSError, RconError) as e:
+                self._close()
+                if not reused or str(e) == AUTH_FAILED:
+                    raise _wrap(e) from e
+            # The kept connection had gone stale (e.g. the server restarted): retry once.
+            try:
+                return self._run(cmd, timeout)
+            except (OSError, RconError) as e:
+                self._close()
+                raise _wrap(e) from e
+
+    def _ids(self, n):
+        first = self.next_id
+        self.next_id += n
+        return range(first, first + n)
+
+    def _run(self, cmd, timeout):
+        if self.sock is None:
+            sock = self.connect(self.addr, timeout=timeout)
+            self.sock = sock
+            (auth,) = self._ids(1)
+            _send(sock, auth, AUTH, self.password)
+            if _recv(sock)[0] == -1:
+                raise RconError(AUTH_FAILED)
+        self.sock.settimeout(timeout)
+        command, end = self._ids(2)
+        _send(self.sock, command, COMMAND, cmd)
+        # Long replies arrive in several packets. Send a second, invalid packet:
+        # its answer marks the end of the command's reply.
+        _send(self.sock, end, SENTINEL, "")
+        body = ""
+        while True:
+            req_id, _, part = _recv(self.sock)
+            if req_id == end:
+                return body
+            if req_id == command:
                 body += part
-    except OSError as e:
-        raise RconError(f"RCON connection failed: {e}") from e
+
+    def _close(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            finally:
+                self.sock = None
+
+
+def _wrap(e):
+    return e if isinstance(e, RconError) else RconError(f"RCON connection failed: {e}")

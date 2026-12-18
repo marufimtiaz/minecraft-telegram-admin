@@ -58,6 +58,15 @@ class OpsTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_logs_hide_rcon_connections(self):
+        out = ("[08:51:50] [RCON Listener #1/INFO]: Thread RCON Client /172.26.0.1 started\n"
+               "[08:51:50] [Server thread/INFO]: Rafi joined the game\n"
+               "[08:51:50] [RCON Client /172.26.0.1 #521/INFO]: Thread RCON Client /172.26.0.1 shutting down\n"
+               "[08:52:00] [Server thread/INFO]: Rafi left the game\n")
+        ops = make(self.root, run=FakeRun({"logs": out}))
+        self.assertEqual(ops.logs(1), "[08:52:00] [Server thread/INFO]: Rafi left the game\n")
+        self.assertEqual(ops.logs(5).count("\n"), 2)
+
     def test_backup_saves_off_flush_then_on(self):
         rcon = FakeRcon()
         ops = make(self.root, rcon=rcon)

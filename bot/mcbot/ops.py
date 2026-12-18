@@ -17,6 +17,8 @@ from pathlib import Path
 from .rcon import RconError
 from .versions import read_version, write_version
 
+RCON_NOISE = re.compile(r"Thread RCON Client /\S+ (started|shutting down)$")
+
 FLUSH_TIMEOUT = 180  # "save-all flush" writes every loaded chunk; big worlds take a while
 BACKUP_RE = re.compile(r"world-\d{4}-\d{2}-\d{2}-\d{4}\.tar\.gz")
 WORLD_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,49}")
@@ -196,8 +198,11 @@ class Ops:
         return {"state": state, "detail": detail, "players": players, "error": None}
 
     def logs(self, lines=30):
-        _, out = self.compose("logs", "--no-log-prefix", "--tail", str(lines), "mc")
-        return out
+        # The bot checks the player list over RCON, and the server logs two
+        # lines per connection; read extra so `lines` real lines remain.
+        _, out = self.compose("logs", "--no-log-prefix", "--tail", str(lines * 10), "mc")
+        kept = [l for l in out.splitlines() if not RCON_NOISE.search(l)]
+        return "\n".join(kept[-lines:]) + ("\n" if kept else "")
 
     def wait_ready(self, since, timeout=300, interval=5):
         self._step("Waiting for the world to load")
