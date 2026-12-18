@@ -8,6 +8,7 @@ Prints the VITE_INIT_DATA line the dev build needs (a login signed with a dev to
 import hashlib
 import hmac
 import json
+import os
 import random
 import sys
 import time
@@ -59,6 +60,8 @@ class DemoOps:
         return 214.7
 
     def logs(self, n):
+        if os.environ.get("DEMO_LOG"):  # a saved server log, to try the formatting on real lines
+            return "\n".join(Path(os.environ["DEMO_LOG"]).read_text().splitlines()[-n:])
         lines = []
         for i in range(n):
             t = time.strftime("%H:%M:%S", time.localtime(NOW - (n - i) * 37))

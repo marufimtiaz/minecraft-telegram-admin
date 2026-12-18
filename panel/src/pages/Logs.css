@@ -13,9 +13,21 @@
   background: rgb(0 0 0 / .55); box-shadow: 0 0 0 2px #000; user-select: text;
   font: 12px/1.5 var(--mono); color: #f0f0f0;
 }
-.log-line { white-space: pre-wrap; word-break: break-word; }
-.log-line.warn { color: #ffd55c; }
-.log-line.error { color: #ff6b5c; }
-.log-line.event { color: #ffff55; }
+/* time in a narrow column, the message wraps beside it */
+.log-line { display: grid; grid-template-columns: 8ch 1fr; column-gap: 8px; padding: 1px 0; }
+.log-time { color: #8a8a8a; }
+.log-text { min-width: 0; white-space: pre-wrap; word-break: break-word; }
+.log-source { color: #9fb4ff; margin-right: 6px; }
+.log-source::before { content: "["; } .log-source::after { content: "]"; }
+.log-more { display: block; padding-left: 12px; color: #b8b8b8; font-size: 11px; }
+.log-line.warn .log-text { color: #ffd55c; }
+.log-line.error .log-text { color: #ff6b5c; }
+.log-line.event .log-text { color: #ffff55; }
+.log-line.chat .log-text { color: #fff; }
+.log-name { color: #8fd14f; }
+.log-name::before { content: "<"; } .log-name::after { content: ">"; }
 .logs-none { color: #9a9a9a; }
 .logs-count { flex: none; font-size: 14px; color: var(--on-night-soft); }
+.log-fold summary { cursor: pointer; color: #9fb4ff; font-size: 11px; list-style: none; }
+.log-fold summary::before { content: "+ "; }
+.log-fold[open] summary::before { content: "- "; }
