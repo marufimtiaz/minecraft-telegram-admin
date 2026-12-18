@@ -71,30 +71,10 @@ def _read_json(path, default):
         return default
 
 
-class Seen:
-    """Who has played and for how long, kept from the regular player-list checks."""
-
-    def __init__(self, path):
-        self.path = path
-        self.data = _read_json(path, {})
-        self.prev = None
-
-    def update(self, names, now):
-        # count the time since the last check, unless the bot was down in between
-        step = min(now - self.prev, 300) if self.prev else 0
-        self.prev = now
-        for name in names:
-            p = self.data.setdefault(name, {"first": int(now), "last": int(now), "secs": 0})
-            p["last"], p["secs"] = int(now), int(p["secs"] + step)
-        if names:
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.data))
-            tmp.replace(self.path)
-
-def known_players(data, seen):
-    """Everyone who has joined. The game's own records (its name cache and play-time stats) catch
-    short visits that fall between the panel's checks; `seen` remembers when the panel first saw them."""
-    known = {n: dict(v) for n, v in seen.items()}
+def known_players(data):
+    """Everyone who has joined, from the game's own records: its name cache (last login) and each
+    player's play-time stats."""
+    known = []
     for u in _read_json(data / "usercache.json", []):
         try:  # the cache entry expires one month after the last login
             exp = datetime.strptime(u["expiresOn"], "%Y-%m-%d %H:%M:%S %z")
@@ -105,10 +85,8 @@ def known_players(data, seen):
             continue
         stats = _read_json(data / "world" / "players" / "stats" / f"{u.get('uuid')}.json", {})
         ticks = stats.get("stats", {}).get("minecraft:custom", {}).get("minecraft:play_time", 0) if isinstance(stats, dict) else 0
-        p = known.setdefault(name, {"first": last, "last": last, "secs": 0})  # first: the earliest login on record
-        p["last"] = max(p["last"], last)
-        p["secs"] = max(p.get("secs", 0), int(ticks) // 20)
-    return [{"name": n, **v} for n, v in known.items()]
+        known.append({"name": name, "last": last, "secs": int(ticks) // 20})
+    return known
 
 
 # summonable things that have no spawn egg
@@ -207,8 +185,8 @@ def parse_mem(text):
 class History:
     """A day of (time, cpu %, memory GiB, players) samples for the charts."""
 
-    def __init__(self, every=120, seen=None):
-        self.every, self.seen = every, seen
+    def __init__(self, every=120):
+        self.every = every
         self.samples = collections.deque(maxlen=86400 // every)
         self.last = 0
 
@@ -226,8 +204,6 @@ class History:
         except RconError:
             p = None
         self.add(now, parse_cpu(cpu), parse_mem(mem)[0], p["online"] if p else None)
-        if self.seen and p:
-            self.seen.update(p["names"], now)
 
 
 def _stamp_or_mtime(path):
@@ -327,8 +303,7 @@ class Panel:
 
     def get_players(self):
         data = self.ops.root / "data"
-        seen = self.history.seen.data if self.history.seen else {}
-        return {"known": known_players(data, seen),
+        return {"known": known_players(data),
                 "ops": [o["name"] for o in _read_json(data / "ops.json", [])],
                 "banned": [{"name": b["name"], "reason": b.get("reason", "")}
                            for b in _read_json(data / "banned-players.json", [])]}

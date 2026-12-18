@@ -159,13 +159,11 @@ def init_data():
 
 if __name__ == "__main__":
     ops = DemoOps()
-    seen = web.Seen(Path("/nonexistent/players.json"))
-    seen.data = {"Rafi": {"first": NOW - 20 * 86400, "last": NOW, "secs": 41 * 3600},
-                 "Nadia": {"first": NOW - 9 * 86400, "last": NOW, "secs": 12 * 3600},
-                 "Tanvir": {"first": NOW - 2 * 86400, "last": NOW, "secs": 3 * 3600},
-                 "Mitu": {"first": NOW - 30 * 86400, "last": NOW - 2 * 86400, "secs": 25 * 3600},
-                 "Sakib": {"first": NOW - 5 * 86400, "last": NOW - 7200, "secs": 50 * 60}}
-    history = web.History(seen=seen)
+    web.known_players = lambda data: [  # stands in for the game's name cache and stats files
+        {"name": n, "last": int(NOW - ago), "secs": secs} for n, ago, secs in
+        [("Rafi", 0, 41 * 3600), ("Nadia", 0, 12 * 3600), ("Tanvir", 0, 3 * 3600),
+         ("Mitu", 2 * 86400, 25 * 3600), ("Sakib", 7200, 50 * 60)]]
+    history = web.History()
     for i in range(720, 0, -1):  # a believable day: busier around lunch and evening
         t = NOW - i * 120
         hour = time.localtime(t).tm_hour

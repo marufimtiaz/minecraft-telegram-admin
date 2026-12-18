@@ -1,6 +1,6 @@
 // Guided commands: a small form per task, turned into the exact command it runs.
 // Syntax checked against Minecraft 26.4.
-import { ICON } from './icons'
+import { ICON } from '../icons'
 
 export type ListName = 'items' | 'blocks' | 'mobs' | 'effects' | 'enchantments' | 'structures' | 'biomes'
 export type Field = { key: string; label: string; def?: string; optional?: boolean; showIf?: (v: Values) => boolean } & (

@@ -67,7 +67,6 @@ export function Players({ state }: { state: ServerState }) {
             {info && (
               <p className="sheet-note">
                 {online.has(selected) ? 'Online now' : `Last seen ${ago(info.last)}`}, {played(info.secs)}.
-                First seen {ago(info.first)}.
               </p>
             )}
             <Button onClick={() => { close(); run(`rp!:${selected}`, `Reset ${selected}'s password?`) }}>
