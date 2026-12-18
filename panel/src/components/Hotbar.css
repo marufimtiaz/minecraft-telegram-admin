@@ -1,0 +1,19 @@
+.hotbar { flex: none; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--night); }
+.hotbar-slots {
+  display: grid; grid-template-columns: repeat(5, 1fr); max-width: 420px; margin: 0 auto;
+  background: rgb(0 0 0 / .55); box-shadow: 0 0 0 3px #000, inset 0 0 0 3px #4d4d4d;
+  padding: 3px;
+}
+.hotbar-slot {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 8px 0 6px; border: 0; background: none; cursor: pointer; color: #b8b8b8;
+  box-shadow: inset 0 0 0 2px #2a2a2a;
+}
+.hotbar-slot span { font-size: 12px; }
+.hotbar-slot.selected { color: #fff; z-index: 1; }
+/* the game's selection frame: a thick light border that spills over the edges */
+.hotbar-slot.selected::after {
+  content: ''; position: absolute; inset: -5px; pointer-events: none;
+  box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 5px #000, 0 0 0 2px #000;
+}
+.hotbar-slot:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px; }

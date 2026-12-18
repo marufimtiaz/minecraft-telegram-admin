@@ -1,7 +1,6 @@
-import { Input, List, Section, SegmentedControl, Spinner, Switch, Cell } from '@telegram-apps/telegram-ui'
-import { Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLogs } from '../lib/queries'
+import { Button, Loader } from '../ui'
 import './Logs.css'
 
 const SIZES = [100, 300, 1000]
@@ -31,33 +30,27 @@ export function Logs() {
   }, [shown, live])
 
   return (
-    <List>
-      <SegmentedControl>
-        {SIZES.map((n) => (
-          <SegmentedControl.Item key={n} selected={lines === n} onClick={() => setLines(n)}>
-            {n} lines
-          </SegmentedControl.Item>
-        ))}
-      </SegmentedControl>
-      <Section>
-        <Input before={<Search size={18} />} placeholder="Filter, e.g. joined or WARN" value={query}
-          onChange={(e) => setQuery(e.target.value)} />
-        <Cell after={<Switch checked={live} onChange={(e) => setLive(e.target.checked)} />}
-          subtitle="Updates every 5 seconds">
-          Live
-        </Cell>
-      </Section>
-      <Section footer={query ? `${shown.length} matching lines` : undefined}>
-        {isPending ? (
-          <div className="center"><Spinner size="m" /></div>
-        ) : (
-          <pre className="logs" ref={box}>
-            {shown.length === 0 ? <span className="muted">No lines match.</span> : shown.map((l, i) => (
-              <div key={i} className={`log-line ${level(l)}`}>{l}</div>
-            ))}
-          </pre>
-        )}
-      </Section>
-    </List>
+    <div className="logs-page">
+      <div className="logs-controls">
+        <div className="btn-row" role="group" aria-label="Lines to show">
+          {SIZES.map((n) => (
+            <Button key={n} on={lines === n} aria-pressed={lines === n} onClick={() => setLines(n)}>{n}</Button>
+          ))}
+          <Button on={live} aria-pressed={live} onClick={() => setLive(!live)}>Live</Button>
+        </div>
+        <input className="field" type="search" placeholder="Filter, e.g. joined or WARN" value={query}
+          onChange={(e) => setQuery(e.target.value)} aria-label="Filter log lines" />
+      </div>
+      {isPending ? (
+        <div className="center"><Loader /></div>
+      ) : (
+        <pre className="logs" ref={box}>
+          {shown.length === 0
+            ? <span className="logs-none">{query ? 'No lines match.' : 'The log is empty.'}</span>
+            : shown.map((l, i) => <div key={i} className={`log-line ${level(l)}`}>{l}</div>)}
+        </pre>
+      )}
+      {query && <div className="logs-count">{shown.length} matching lines</div>}
+    </div>
   )
 }

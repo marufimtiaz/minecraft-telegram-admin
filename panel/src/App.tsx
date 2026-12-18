@@ -1,6 +1,5 @@
-import { Button, Placeholder, Spinner, Tabbar } from '@telegram-apps/telegram-ui'
-import { Archive, Gauge, Globe, ScrollText, Users } from 'lucide-react'
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { Hotbar } from './components/Hotbar'
 import { JobBar } from './components/JobBar'
 import { ApiError } from './lib/api'
 import { useServerState } from './lib/queries'
@@ -10,31 +9,37 @@ import { Logs } from './pages/Logs'
 import { Overview } from './pages/Overview'
 import { Players } from './pages/Players'
 import { Worlds } from './pages/Worlds'
+import { Button, Empty, ICONS, Loader } from './ui'
 
 const TABS = [
-  { id: 'overview', text: 'Server', icon: Gauge },
-  { id: 'players', text: 'Players', icon: Users },
-  { id: 'backups', text: 'Backups', icon: Archive },
-  { id: 'worlds', text: 'Worlds', icon: Globe },
-  { id: 'logs', text: 'Logs', icon: ScrollText },
+  { id: 'overview', text: 'Server', icon: ICONS.server },
+  { id: 'players', text: 'Players', icon: ICONS.players },
+  { id: 'backups', text: 'Backups', icon: ICONS.backups },
+  { id: 'worlds', text: 'Worlds', icon: ICONS.worlds },
+  { id: 'logs', text: 'Logs', icon: ICONS.logs },
 ] as const
 type Tab = (typeof TABS)[number]['id']
 
 export function App() {
   const [tab, setTab] = useState<Tab>('overview')
+  const main = useRef<HTMLElement>(null)
   const { data: state, error, isPending, refetch } = useServerState()
   useEffect(() => { if (state?.name) document.title = state.name }, [state?.name])
 
-  let page: ReactElement
   if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-    return <Placeholder className="full" header="Open this from the bot" description={error.message} />
-  } else if (isPending) {
-    page = <div className="center full"><Spinner size="l" /></div>
+    return <div className="app"><div className="full"><Empty title="Open this from the bot">{error.message}</Empty></div></div>
+  }
+
+  let page: ReactElement
+  if (isPending) {
+    page = <div className="center"><Loader /></div>
   } else if (!state) {
     page = (
-      <Placeholder className="full" header="Can't reach the server"
-        description="The bot on the VPS isn't answering. It may be restarting."
-        action={<Button size="m" onClick={() => refetch()}>Try again</Button>} />
+      <div className="full">
+        <Empty title="Can't reach the server" action={<Button onClick={() => refetch()}>Try again</Button>}>
+          The bot isn't answering. It may be restarting.
+        </Empty>
+      </div>
     )
   } else {
     page = {
@@ -47,17 +52,11 @@ export function App() {
   }
 
   return (
-    <>
-      <main className="page">{page}</main>
+    <div className="app">
+      <main ref={main} className={tab === 'logs' ? 'page fill' : 'page'}>{page}</main>
       <JobBar />
-      <Tabbar className="tabbar">
-        {TABS.map(({ id, text, icon: Icon }) => (
-          <Tabbar.Item key={id} text={text} selected={tab === id}
-            onClick={() => { if (tab !== id) { select(); setTab(id); window.scrollTo(0, 0) } }}>
-            <Icon size={26} strokeWidth={1.75} />
-          </Tabbar.Item>
-        ))}
-      </Tabbar>
-    </>
+      <Hotbar tabs={TABS} value={tab}
+        onChange={(id) => { select(); setTab(id); main.current?.scrollTo(0, 0) }} />
+    </div>
   )
 }

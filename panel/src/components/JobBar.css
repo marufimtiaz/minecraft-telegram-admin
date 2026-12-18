@@ -1,11 +1,16 @@
-.jobbar {
-  position: fixed; left: 8px; right: 8px; bottom: calc(var(--tabbar-height) + 8px); z-index: 10;
-  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px;
-  background: var(--tgui--secondary_bg_color); box-shadow: 0 4px 24px rgba(0, 0, 0, .18);
+/* progress card for the running action, floating above the hotbar */
+.jobcard {
+  position: fixed; left: 12px; right: 12px; max-width: 520px; margin: 0 auto; z-index: 5;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; color: var(--ink);
 }
-.jobbar-text { flex: 1; min-width: 0; }
-.jobbar-title { font-weight: 590; font-size: 15px; }
-.jobbar-step { color: var(--tgui--hint_color); font-size: 13px; }
-.jobbar-time { font-variant-numeric: tabular-nums; color: var(--tgui--hint_color); font-size: 13px; }
-.jobbar-result { bottom: calc(var(--tabbar-height) + 8px) !important; }
-.jobbar-result-text { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.jobcard-text { flex: 1; min-width: 0; }
+.jobcard-title { font-weight: 600; }
+.jobcard-step { font-size: 14px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobcard-time { font-size: 14px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.jobcard .loader { color: var(--grass); }
+.jobcard-result { align-items: flex-start; cursor: pointer; }
+.jobcard-result .jobcard-step { white-space: pre-line; }
+.jobcard-mark { width: 14px; height: 14px; flex: none; margin-top: 3px; box-shadow: 0 0 0 2px #000; }
+.jobcard-mark.ok { background: var(--grass-hi); }
+.jobcard-mark.bad { background: var(--redstone); }

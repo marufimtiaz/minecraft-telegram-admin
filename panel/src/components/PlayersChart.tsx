@@ -35,7 +35,7 @@ export function PlayersChart({ history, now = Date.now() / 1000 }: { history: Sa
           <span>{Math.round(max / 2)}</span>
           <span>0</span>
         </div>
-        <div className="chart-bars">
+        <div className="chart-bars sunken">
           {peaks.map((p, i) => (
             <div
               key={i}

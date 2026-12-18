@@ -1,11 +1,10 @@
-import { Badge, ButtonCell, Cell, List, Section } from '@telegram-apps/telegram-ui'
-import { Archive, Download, RotateCw, Sprout } from 'lucide-react'
 import { useState } from 'react'
 import { PlayersChart } from '../components/PlayersChart'
 import type { ServerState } from '../lib/api'
 import { checkUpdate, useAction } from '../lib/queries'
-import { alert } from '../lib/telegram'
+import { alert, notify } from '../lib/telegram'
 import { uptime } from '../lib/time'
+import { Button, Meter, Panel } from '../ui'
 
 const STATE_LABEL: Record<string, string> = { running: 'Online', restarting: 'Restarting', exited: 'Offline', stopped: 'Offline' }
 
@@ -17,6 +16,7 @@ export function Overview({ state }: { state: ServerState }) {
   const players = status.players
   const memPct = load.mem != null && load.mem_limit ? (load.mem / load.mem_limit) * 100 : null
   const cpuPct = load.cpu != null ? Math.min(100, load.cpu / load.cores) : null
+  const lamp = up ? 'on' : status.state === 'restarting' ? 'mid' : 'off'
 
   async function update() {
     setChecking(true)
@@ -32,64 +32,70 @@ export function Overview({ state }: { state: ServerState }) {
     }
   }
 
+  async function copyAddress() {
+    if (!state.address) return
+    await navigator.clipboard?.writeText(state.address)
+    notify('success')
+  }
+
   return (
-    <List>
-      <Section>
-        <Cell
-          before={<span className={`status-dot ${up ? 'on' : status.state === 'restarting' ? 'mid' : 'off'}`} />}
-          subtitle={[state.version && `Minecraft ${state.version}`, uptime(status.detail)].filter(Boolean).join(', ')}
-          after={up && players ? <span className="muted">{players.online} of {players.max}</span> : undefined}
-          description={up && players?.names.length ? players.names.join(', ') : undefined}
-          multiline
-        >
-          {STATE_LABEL[status.state] ?? status.state}
-        </Cell>
-      </Section>
+    <>
+      <header className="hero">
+        <h1 className="hero-name">{state.name}</h1>
+        <div className="hero-line">
+          <span className={`lamp ${lamp}`} aria-hidden />
+          <span className="hero-state">{STATE_LABEL[status.state] ?? status.state}</span>
+          {state.version && <span>Minecraft {state.version}</span>}
+          {up && uptime(status.detail) && <span>{uptime(status.detail)}</span>}
+        </div>
+        {state.address && (
+          <div className="hero-line">
+            <button type="button" className="copy" onClick={copyAddress} aria-label={`Copy ${state.address}`}>
+              {state.address}
+            </button>
+          </div>
+        )}
+      </header>
 
-      <Section header="Players, last 24 hours">
-        <PlayersChart history={state.history} />
-      </Section>
+      {up && players && (
+        <Panel title={`${players.online} of ${players.max} playing`}
+          note={players.names.length ? players.names.join(', ') : 'Nobody online right now.'}>
+          <PlayersChart history={state.history} />
+        </Panel>
+      )}
 
-      <Section header="Resources">
+      <Panel title="Resources">
         <Meter label="CPU" value={cpuPct == null ? '–' : `${Math.round(cpuPct)}%`} pct={cpuPct} />
         <Meter label="Memory" value={load.mem == null ? '–' : `${load.mem.toFixed(1)} of ${load.mem_limit} GB`} pct={memPct} />
         {load.disk && (
           <Meter label="Disk" value={`${Math.round(load.disk.free_gb)} GB free`}
             pct={(1 - load.disk.free_gb / load.disk.total_gb) * 100} />
         )}
-      </Section>
+      </Panel>
 
-      <Section header="Server" footer="Restarting or switching worlds disconnects everyone for about a minute.">
-        <ButtonCell before={<RotateCw size={22} />} disabled={state.busy}
-          onClick={() => run('act:restart', 'Restart the server? Players are disconnected for about a minute.')}>
-          Restart server
-        </ButtonCell>
-        <ButtonCell before={<Archive size={22} />} disabled={state.busy} onClick={() => run('/backup')}>
-          Back up now
-        </ButtonCell>
-        <ButtonCell before={<Download size={22} />} disabled={state.busy || checking} onClick={update}
-          after={checking ? <Badge type="number" mode="gray">checking</Badge> : undefined}>
-          Check for Minecraft update
-        </ButtonCell>
-      </Section>
+      <Panel title="Server" note="Restarting disconnects everyone for about a minute.">
+        <div className="btn-stack">
+          <div className="btn-row">
+            <Button disabled={state.busy}
+              onClick={() => run('act:restart', 'Restart the server? Players are disconnected for about a minute.')}>
+              Restart
+            </Button>
+            <Button disabled={state.busy} onClick={() => run('/backup')}>Back up</Button>
+          </div>
+          <Button disabled={state.busy || checking} onClick={update}>
+            {checking ? 'Checking…' : 'Check for updates'}
+          </Button>
+        </div>
+      </Panel>
 
-      <Section footer="The current world is archived, not deleted. You can switch back to it under Worlds.">
-        <ButtonCell mode="destructive" before={<Sprout size={22} />} disabled={state.busy}
-          onClick={() => run('rw:ok', 'Start a new world? The current one is archived and players join a freshly generated world.')}>
-          Start a new world
-        </ButtonCell>
-      </Section>
-    </List>
-  )
-}
-
-function Meter({ label, value, pct }: { label: string; value: string; pct: number | null }) {
-  const p = Math.max(0, Math.min(100, pct ?? 0))
-  return (
-    <div className="meter">
-      <div className="meter-row"><span className="meter-label">{label}</span><span className="meter-value">{value}</span></div>
-      <div className={`meter-bar${p > 85 ? ' high' : ''}`} role="meter" aria-label={label} aria-valuenow={Math.round(p)}
-        aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${p}%` }} /></div>
-    </div>
+      <Panel title="New world" note="The current world is archived, not deleted. You can switch back to it under Worlds.">
+        <div className="btn-stack">
+          <Button danger disabled={state.busy}
+            onClick={() => run('rw:ok', 'Start a new world? The current one is archived and players join a freshly generated world.')}>
+            Start a new world
+          </Button>
+        </div>
+      </Panel>
+    </>
   )
 }

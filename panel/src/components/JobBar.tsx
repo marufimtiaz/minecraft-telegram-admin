@@ -1,9 +1,8 @@
-import { Snackbar, Spinner } from '@telegram-apps/telegram-ui'
 import { useQueryClient } from '@tanstack/react-query'
-import { CircleAlert, CircleCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useJob } from '../lib/queries'
 import { notify } from '../lib/telegram'
+import { Loader } from '../ui'
 import './JobBar.css'
 
 function elapsed(since: number) {
@@ -39,27 +38,37 @@ export function JobBar() {
   if (!job || dismissed === job.id) return null
   if (!job.done) {
     return (
-      <div className="jobbar" role="status" aria-live="polite">
-        <Spinner size="s" />
-        <div className="jobbar-text">
-          <div className="jobbar-title">{job.title}</div>
-          <div className="jobbar-step">{job.step ? `${job.step}…` : 'Starting…'}</div>
+      <div className="jobcard raised" role="status" aria-live="polite">
+        <Loader label="Working" />
+        <div className="jobcard-text">
+          <div className="jobcard-title">{job.title}</div>
+          <div className="jobcard-step">{job.step ? `${job.step}…` : 'Starting…'}</div>
         </div>
-        <span className="jobbar-time">{elapsed(job.started)}</span>
+        <span className="jobcard-time">{elapsed(job.started)}</span>
       </div>
     )
   }
   // finished: only announce results of actions started in this session
   if (job.finished && Date.now() / 1000 - job.finished > 120) return null
+  return <Result key={job.id} ok={!!job.ok} title={job.ok ? job.done_title : `${job.title} failed`}
+    text={plain(job.result)} onClose={() => setDismissed(job.id)} />
+}
+
+/** The finished action's outcome; tap to dismiss, or it goes away on its own. */
+function Result({ ok, title, text, onClose }: { ok: boolean; title: string; text: string; onClose: () => void }) {
+  const close = useRef(onClose)
+  useEffect(() => { close.current = onClose })
+  useEffect(() => {
+    const t = setTimeout(() => close.current(), ok ? 6000 : 15000)
+    return () => clearTimeout(t)
+  }, [ok])
   return (
-    <Snackbar
-      className="jobbar-result"
-      before={job.ok ? <CircleCheck color="var(--tgui--green)" /> : <CircleAlert color="var(--tgui--destructive_text_color)" />}
-      description={<span className="jobbar-result-text">{plain(job.result)}</span>}
-      duration={job.ok ? 6000 : 15000}
-      onClose={() => setDismissed(job.id)}
-    >
-      {job.ok ? job.done_title : `${job.title} failed`}
-    </Snackbar>
+    <div className="jobcard jobcard-result raised" role="status" aria-live="polite" onClick={onClose}>
+      <span className={`jobcard-mark ${ok ? 'ok' : 'bad'}`} />
+      <div className="jobcard-text">
+        <div className="jobcard-title">{title}</div>
+        <div className="jobcard-step">{text}</div>
+      </div>
+    </div>
   )
 }

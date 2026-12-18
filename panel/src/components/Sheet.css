@@ -1,0 +1,11 @@
+.sheet {
+  margin: auto auto 0; width: 100%; max-width: 560px; max-height: 85dvh; padding: 0; border: 0;
+  color: var(--ink); overflow: auto;
+}
+.sheet::backdrop { background: rgb(0 0 0 / .6); }
+.sheet[open] { animation: sheet-in .18s steps(4); }
+@keyframes sheet-in { from { transform: translateY(40%); } }
+.sheet-body { padding: 18px 16px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+.sheet-title { margin: 0 0 4px; font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.sheet-note { margin: -4px 2px 4px; font-size: 14px; color: var(--ink-soft); }
+@media (prefers-reduced-motion: reduce) { .sheet[open] { animation: none; } }
