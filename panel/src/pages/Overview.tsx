@@ -5,6 +5,7 @@ import { checkUpdate, useAction } from '../lib/queries'
 import { alert, notify } from '../lib/telegram'
 import { uptime } from '../lib/time'
 import { Button, Meter, Panel } from '../ui'
+import { GameSettings } from './GameSettings'
 
 const STATE_LABEL: Record<string, string> = { running: 'Online', restarting: 'Restarting', exited: 'Offline', stopped: 'Offline' }
 
@@ -65,6 +66,12 @@ export function Overview({ state }: { state: ServerState }) {
       )}
 
       <Panel title="Resources">
+        {up && state.tick && (
+          <Meter label="Tick time" pct={(state.tick.mspt * state.tick.rate) / 10}
+            value={/normally/.test(state.tick.note)
+              ? `${state.tick.mspt} of ${1000 / state.tick.rate} ms, ${state.tick.tps} TPS`
+              : state.tick.note} />
+        )}
         <Meter label="CPU" value={cpuPct == null ? '–' : `${Math.round(cpuPct)}%`} pct={cpuPct} />
         <Meter label="Memory" value={load.mem == null ? '–' : `${load.mem.toFixed(1)} of ${load.mem_limit} GB`} pct={memPct} />
         {load.disk && (
@@ -87,6 +94,8 @@ export function Overview({ state }: { state: ServerState }) {
           </Button>
         </div>
       </Panel>
+
+      {up && <GameSettings />}
 
       <Panel title="New world" note="The current world is archived, not deleted. You can switch back to it under Worlds.">
         <div className="btn-stack">

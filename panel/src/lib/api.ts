@@ -28,6 +28,7 @@ export type ServerState = {
     mem_limit: number | null
     disk: { free_gb: number; total_gb: number } | null
   }
+  tick: { tps: number; mspt: number; rate: number; note: string } | null
   history: Sample[]
   job: Job | null
   busy: boolean
@@ -36,6 +37,10 @@ export type Backup = { name: string; unix: number | null; mb: number | null }
 export type World = { name: string; label: string; unix: number; mb: number }
 export type Worlds = { live_mb: number; worlds: World[] }
 export type UpdateCheck = { current: string; target: string | null; error: string | null }
+
+export type KnownPlayer = { name: string; first: number; last: number; secs: number }
+export type PlayerList = { known: KnownPlayer[]; ops: string[]; banned: { name: string; reason: string }[] }
+export type Game = { difficulty: string; rules: Record<string, string> }
 
 export class ApiError extends Error {
   status: number

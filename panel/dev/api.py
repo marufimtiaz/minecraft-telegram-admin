@@ -36,6 +36,23 @@ class DemoOps:
                            {"name": "halloween", "size_mb": 96.4, "mtime": NOW - 900 * 3600},
                            {"name": stamp(1300), "size_mb": 41.2, "mtime": NOW - 1300 * 3600}]
         self.on_step = None
+        self.game = {"difficulty": "easy", **{r: "true" for r in web.GAMERULES}, "keep_inventory": "false"}
+
+    def rcon(self, cmd, **kw):
+        """Just enough of the server console for the panel."""
+        words = cmd.split()
+        if words == ["tick", "query"]:
+            return ("The game is running normallyTarget tick rate: 20.0 per second.\n"
+                    f"Average time per tick: {random.uniform(2, 9):.1f}ms (Target: 50.0ms)")
+        if words[0] == "difficulty":
+            if len(words) > 1:
+                self.game["difficulty"] = words[1]
+            return f"The difficulty is {self.game['difficulty'].capitalize()}"
+        if words[0] == "gamerule":
+            if len(words) > 2:
+                self.game[words[1]] = words[2]
+            return f"Game rule {words[1]} is currently set to {self.game[words[1]]}"
+        return f"Ran: {cmd}"
 
     def status(self):
         return {"state": "running", "detail": "Up 3 hours (healthy)", "error": None,
@@ -130,7 +147,13 @@ def init_data():
 
 if __name__ == "__main__":
     ops = DemoOps()
-    history = web.History()
+    seen = web.Seen(Path("/nonexistent/players.json"))
+    seen.data = {"Rafi": {"first": NOW - 20 * 86400, "last": NOW, "secs": 41 * 3600},
+                 "Nadia": {"first": NOW - 9 * 86400, "last": NOW, "secs": 12 * 3600},
+                 "Tanvir": {"first": NOW - 2 * 86400, "last": NOW, "secs": 3 * 3600},
+                 "Mitu": {"first": NOW - 30 * 86400, "last": NOW - 2 * 86400, "secs": 25 * 3600},
+                 "Sakib": {"first": NOW - 5 * 86400, "last": NOW - 7200, "secs": 50 * 60}}
+    history = web.History(seen=seen)
     for i in range(720, 0, -1):  # a believable day: busier around lunch and evening
         t = NOW - i * 120
         hour = time.localtime(t).tm_hour

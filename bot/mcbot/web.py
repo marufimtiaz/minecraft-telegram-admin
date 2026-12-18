@@ -21,6 +21,7 @@ from . import format as fmt
 from .main import VERSION_RE, _version, handle, handle_callback
 from .versions import UpgradeCheckError, find_upgrade
 from .ops import BACKUP_RE, NAME_RE, WORLD_RE
+from .rcon import RconError
 from .telegram import visible
 
 LOGIN_MAX_AGE = 86400
@@ -40,6 +41,50 @@ ACTIONS = [
     (rf"kick:{NAME_RE.pattern}", "Kicking a player", "Player kicked"),
     (rf"rp!:{NAME_RE.pattern}", "Resetting a password", "Password reset"),
 ]
+
+# Game rules the panel shows as switches (names as of Minecraft 26).
+GAMERULES = ["keep_inventory", "advance_time", "advance_weather", "spawn_mobs", "mob_griefing",
+             "pvp", "fall_damage", "spawn_phantoms", "immediate_respawn"]
+COLOR_CODES = re.compile("\u00a7.")
+
+
+def parse_tick(text):
+    """'tick query' output -> {'tps', 'mspt', 'rate', 'note'}, or None."""
+    mspt = re.search(r"Average time per tick: ([\d.]+)ms", text or "")
+    if not mspt:
+        return None
+    rate = re.search(r"Target tick rate: ([\d.]+)", text)
+    rate, mspt = float(rate.group(1)) if rate else 20.0, float(mspt.group(1))
+    return {"tps": round(min(rate, 1000 / mspt) if mspt else rate, 1), "mspt": mspt, "rate": rate,
+            "note": text.split("Target tick rate")[0].strip().rstrip(".")}
+
+
+def _read_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+class Seen:
+    """Who has played and for how long, kept from the regular player-list checks."""
+
+    def __init__(self, path):
+        self.path = path
+        self.data = _read_json(path, {})
+        self.prev = None
+
+    def update(self, names, now):
+        # count the time since the last check, unless the bot was down in between
+        step = min(now - self.prev, 300) if self.prev else 0
+        self.prev = now
+        for name in names:
+            p = self.data.setdefault(name, {"first": int(now), "last": int(now), "secs": 0})
+            p["last"], p["secs"] = int(now), int(p["secs"] + step)
+        if names:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data))
+            tmp.replace(self.path)
 
 
 def check_init_data(init_data, token, now=None, max_age=LOGIN_MAX_AGE):
@@ -83,8 +128,8 @@ def parse_mem(text):
 class History:
     """A day of (time, cpu %, memory GiB, players) samples for the charts."""
 
-    def __init__(self, every=120):
-        self.every = every
+    def __init__(self, every=120, seen=None):
+        self.every, self.seen = every, seen
         self.samples = collections.deque(maxlen=86400 // every)
         self.last = 0
 
@@ -97,8 +142,13 @@ class History:
         if now - self.last < self.every:
             return
         cpu, mem = ops.stats()
-        p = ops.players()
+        try:
+            p = ops.players()
+        except RconError:
+            p = None
         self.add(now, parse_cpu(cpu), parse_mem(mem)[0], p["online"] if p else None)
+        if self.seen and p:
+            self.seen.update(p["names"], now)
 
 
 def _stamp_or_mtime(path):
@@ -159,6 +209,26 @@ class Panel:
                 return 200, {"current": current, "target": target, "error": None}
             except UpgradeCheckError as err:
                 return 200, {"current": current, "target": None, "error": str(err)}
+        if route == ("GET", "/api/players"):
+            return 200, self.get_players()
+        if route == ("GET", "/api/game"):
+            try:
+                rules = {r: self.ops.rcon(f"gamerule {r}").rsplit(" ", 1)[-1] for r in GAMERULES}
+                difficulty = self.ops.rcon("difficulty").rsplit(" ", 1)[-1].lower()
+            except RconError as err:
+                return 503, {"error": str(err)}
+            return 200, {"difficulty": difficulty, "rules": rules}
+        if route == ("POST", "/api/command"):
+            try:
+                cmd = str(json.loads(body or b"{}")["command"]).strip().lstrip("/")
+            except (ValueError, KeyError, TypeError):
+                return 400, {"error": "Bad request."}
+            if not cmd or len(cmd) > 1000 or "\n" in cmd:
+                return 400, {"error": "That command can't be sent."}
+            try:
+                return 200, {"output": COLOR_CODES.sub("", self.ops.rcon(cmd))}
+            except RconError as err:
+                return 503, {"error": str(err)}
         if route == ("GET", "/api/job"):
             return 200, self.job
         if route == ("POST", "/api/action"):
@@ -169,10 +239,24 @@ class Panel:
             return self.start(data)
         return 404, {"error": "Not found."}
 
+    def get_players(self):
+        data = self.ops.root / "data"
+        seen = self.history.seen.data if self.history.seen else {}
+        return {"known": [{"name": n, **v} for n, v in seen.items()],
+                "ops": [o["name"] for o in _read_json(data / "ops.json", [])],
+                "banned": [{"name": b["name"], "reason": b.get("reason", "")}
+                           for b in _read_json(data / "banned-players.json", [])]}
+
     def get_state(self):
         st = self.ops.status()
         cpu, mem = self.ops.stats() if st["state"] == "running" else ("?", "?")
         used, limit = parse_mem(mem)
+        tick = None
+        if st["state"] == "running":
+            try:
+                tick = parse_tick(self.ops.rcon("tick query"))
+            except RconError:
+                pass
         try:
             disk = shutil.disk_usage(self.ops.root)
             disk = {"free_gb": round(disk.free / 1e9, 1), "total_gb": round(disk.total / 1e9, 1)}
@@ -182,7 +266,7 @@ class Panel:
                 "status": st, "version": _version(self.state),
                 "load": {"cpu": parse_cpu(cpu), "cores": os.cpu_count() or 1,
                          "mem": used, "mem_limit": limit, "disk": disk},
-                "history": list(self.history.samples), "job": self.job,
+                "tick": tick, "history": list(self.history.samples), "job": self.job,
                 "busy": self.ops.is_busy() if hasattr(self.ops, "is_busy") else False}
 
     # ---- actions ---------------------------------------------------------

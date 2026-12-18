@@ -31,3 +31,7 @@
 .log-fold summary { cursor: pointer; color: #9fb4ff; font-size: 11px; list-style: none; }
 .log-fold summary::before { content: "+ "; }
 .log-fold[open] summary::before { content: "- "; }
+.console { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.console-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+.console-row .btn { padding-inline: 16px; }
+.console-reply { font: 12px/1.4 var(--mono); color: var(--on-night-soft); white-space: pre-wrap; max-height: 5.6em; overflow: auto; }

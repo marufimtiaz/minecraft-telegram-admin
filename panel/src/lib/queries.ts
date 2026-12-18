@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type Backup, type Job, type ServerState, type UpdateCheck, type Worlds } from './api'
+import { api, type Backup, type Game, type Job, type PlayerList, type ServerState, type UpdateCheck, type Worlds } from './api'
 import { confirm, notify } from './telegram'
 
 export const useServerState = () =>
@@ -22,6 +22,28 @@ export const useJob = () =>
     queryFn: () => api<Job | null>('/api/job'),
     refetchInterval: (q) => (q.state.data && !q.state.data.done ? 1000 : false),
   })
+
+export const usePlayerList = () => useQuery({ queryKey: ['players'], queryFn: () => api<PlayerList>('/api/players') })
+
+export const useGame = () => useQuery({ queryKey: ['game'], queryFn: () => api<Game>('/api/game') })
+
+/** Run a server console command; resolves to the server's reply. */
+export function useCommand() {
+  const qc = useQueryClient()
+  return async (command: string, question?: string) => {
+    if (question && !(await confirm(question))) return null
+    try {
+      const { output } = await api<{ output: string }>('/api/command', { command })
+      notify('success')
+      return output
+    } catch (err) {
+      notify('error')
+      return (err as Error).message
+    } finally {
+      qc.invalidateQueries({ predicate: (q) => ['players', 'game', 'logs'].includes(q.queryKey[0] as string) })
+    }
+  }
+}
 
 export const checkUpdate = () => api<UpdateCheck>('/api/update')
 

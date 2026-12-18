@@ -444,7 +444,7 @@ def _start_panel(ops, state, tg, owner):
     if not url:
         return None
     from . import web  # imported here: web imports this module
-    history = web.History()
+    history = web.History(seen=web.Seen(ops.root / "players.json"))
     try:
         web.serve(web.Panel(ops, state, tg.token, owner, history), *PANEL_ADDR)
     except OSError as exc:

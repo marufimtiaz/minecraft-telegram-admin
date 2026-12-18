@@ -162,3 +162,7 @@ button, input { font: inherit; color: inherit; }
   .loader i { animation: none; opacity: .8; }
   .meter-bar > span { transition: none; }
 }
+/* on/off switch inside a slot row: a small lit or dark block */
+.toggle { display: inline-block; min-width: 46px; padding: 4px 8px; text-align: center; background: #3a3a3a; color: #bbb;
+  box-shadow: inset 2px 2px 0 #222, inset -2px -2px 0 #555; }
+.toggle.on { background: var(--grass); color: #fff; box-shadow: inset 2px 2px 0 var(--grass-hi), inset -2px -2px 0 #2f5a14; }
