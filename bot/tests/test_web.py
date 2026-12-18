@@ -82,3 +82,23 @@ class PanelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KnownPlayersTest(unittest.TestCase):
+    def test_short_visits_come_from_the_games_records(self):
+        import tempfile
+        from datetime import datetime, timezone
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            (data / "usercache.json").write_text(json.dumps([
+                {"uuid": "u1", "name": "Quick", "expiresOn": "2027-03-31 10:00:00 +0000"}]))
+            (data / "world/players/stats").mkdir(parents=True)
+            (data / "world/players/stats/u1.json").write_text(json.dumps(
+                {"stats": {"minecraft:custom": {"minecraft:play_time": 800}}}))
+            known = web.known_players(data, {"Old": {"first": 1, "last": 5, "secs": 60}})
+        by = {k["name"]: k for k in known}
+        self.assertEqual(by["Quick"]["secs"], 40)
+        self.assertEqual(by["Quick"]["last"], int(datetime(2027, 2, 28, 10, tzinfo=timezone.utc).timestamp()))
+        self.assertEqual(by["Quick"]["first"], by["Quick"]["last"])
+        self.assertEqual(by["Old"]["secs"], 60)

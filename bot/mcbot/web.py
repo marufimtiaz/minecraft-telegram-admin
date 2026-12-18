@@ -5,6 +5,7 @@ Telegram's signed initData; only the owner's account gets in. Actions reuse
 the bot's own button handlers, so chat and panel behave the same.
 """
 
+import calendar
 import collections
 import hashlib
 import hmac
@@ -17,6 +18,7 @@ import threading
 import time
 import urllib.parse
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -88,6 +90,26 @@ class Seen:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.data))
             tmp.replace(self.path)
+
+def known_players(data, seen):
+    """Everyone who has joined. The game's own records (its name cache and play-time stats) catch
+    short visits that fall between the panel's checks; `seen` remembers when the panel first saw them."""
+    known = {n: dict(v) for n, v in seen.items()}
+    for u in _read_json(data / "usercache.json", []):
+        try:  # the cache entry expires one month after the last login
+            exp = datetime.strptime(u["expiresOn"], "%Y-%m-%d %H:%M:%S %z")
+            y, m = (exp.year, exp.month - 1) if exp.month > 1 else (exp.year - 1, 12)
+            last = int(exp.replace(year=y, month=m, day=min(exp.day, calendar.monthrange(y, m)[1])).timestamp())
+            name = u["name"]
+        except (KeyError, ValueError, TypeError):
+            continue
+        stats = _read_json(data / "world" / "players" / "stats" / f"{u.get('uuid')}.json", {})
+        ticks = stats.get("stats", {}).get("minecraft:custom", {}).get("minecraft:play_time", 0) if isinstance(stats, dict) else 0
+        p = known.setdefault(name, {"first": last, "last": last, "secs": 0})  # first: the earliest login on record
+        p["last"] = max(p["last"], last)
+        p["secs"] = max(p.get("secs", 0), int(ticks) // 20)
+    return [{"name": n, **v} for n, v in known.items()]
+
 
 # summonable things that have no spawn egg
 SUMMON_EXTRAS = ["lightning_bolt", "tnt", "firework_rocket", "armor_stand", "item_frame", "boat", "minecart",
@@ -306,7 +328,7 @@ class Panel:
     def get_players(self):
         data = self.ops.root / "data"
         seen = self.history.seen.data if self.history.seen else {}
-        return {"known": [{"name": n, **v} for n, v in seen.items()],
+        return {"known": known_players(data, seen),
                 "ops": [o["name"] for o in _read_json(data / "ops.json", [])],
                 "banned": [{"name": b["name"], "reason": b.get("reason", "")}
                            for b in _read_json(data / "banned-players.json", [])]}
