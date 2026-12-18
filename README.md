@@ -100,3 +100,7 @@ rebuild and replace `/srv/minecraft/panel/site`.
 - `panel/`: the control panel (see [`panel/README.md`](panel/README.md))
 - `deploy/`: compose files, systemd units, `.env` template, panel's Caddy setup
 - On the host: `/srv/minecraft/{compose.yaml,.env,data,backups,archive,bot,secrets,panel}`
+
+## License
+
+MIT, see [LICENSE](LICENSE).
