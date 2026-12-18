@@ -1,8 +1,6 @@
-{
-	email admin@panel.example.com
-}
-
-panel.example.com {
+# Serves the built panel and proxies /api to the bot. PANEL_DOMAIN comes from ../.env.
+{$PANEL_DOMAIN} {
+	# TLS-ALPN on 443 only, so this also works when another proxy owns port 80
 	tls {
 		issuer acme {
 			disable_http_challenge

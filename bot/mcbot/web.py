@@ -178,7 +178,8 @@ class Panel:
             disk = {"free_gb": round(disk.free / 1e9, 1), "total_gb": round(disk.total / 1e9, 1)}
         except (AttributeError, OSError):
             disk = None
-        return {"status": st, "version": _version(self.state),
+        return {"name": self.state.get("name") or fmt.DEFAULT_NAME, "address": self.state.get("address"),
+                "status": st, "version": _version(self.state),
                 "load": {"cpu": parse_cpu(cpu), "cores": os.cpu_count() or 1,
                          "mem": used, "mem_limit": limit, "disk": disk},
                 "history": list(self.history.samples), "job": self.job,

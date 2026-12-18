@@ -134,6 +134,7 @@ if __name__ == "__main__":
         busy = 6 if 12 <= hour <= 14 else 8 if 18 <= hour <= 22 else 1 if 9 <= hour <= 17 else 0
         history.add(t, random.uniform(10, 40), random.uniform(1.9, 2.5), max(0, busy + random.randint(-1, 1)))
     state = {"owner_id": OWNER, "env": Path("/nonexistent"), "version": lambda env: "26.4",
+             "name": "Demo server", "address": "mc.example.com",
              "find": lambda cur: "26.5", "notify_file": Path("/tmp/mcbot-dev-notify")}
     web.serve(web.Panel(ops, state, TOKEN, OWNER, history), "127.0.0.1", 8095)
     Path(__file__).with_name(".env.development.local").write_text(f"VITE_INIT_DATA={init_data()}\n")

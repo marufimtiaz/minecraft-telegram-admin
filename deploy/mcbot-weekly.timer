@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the Office Minecraft weekly job on Sundays at 05:00
+Description=Run the Minecraft weekly job on Sundays at 05:00
 
 [Timer]
 OnCalendar=Sun *-*-* 05:00:00

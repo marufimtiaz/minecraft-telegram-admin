@@ -6,7 +6,7 @@ from html import escape
 
 from .telegram import Msg, details
 
-SERVER = "203.0.113.10"
+DEFAULT_NAME = "Minecraft server"
 
 # (command, menu description) — also fills Telegram's "/" menu.
 MENU = [
@@ -110,21 +110,25 @@ def mb(path):
 HOME = ("🏠 Home", "home", "primary")
 
 
-def home_msg(panel_url=None, note=None):
+def _title(st):
+    """Bold server name, plus the address players connect to when it's configured."""
+    address = st.get("address")
+    return f"🎮 <b>{e(st.get('name') or DEFAULT_NAME)}</b>\n" + (f"Server {code(address)}\n" if address else "")
+
+
+def home_msg(st, note=None):
     rows = [[("📊 Status", "st"), ("👥 Players", "pl")],
             [("💾 Backups", "bl"), ("🌍 Worlds", "wl")],
             [("📜 Logs", "lg:30"), ("❓ Commands", "hp")]]
-    if panel_url:
-        rows.append([("🧭 Open panel", {"web_app": {"url": panel_url}}, "primary")])
+    if st.get("panel_url"):
+        rows.append([("🧭 Open panel", {"web_app": {"url": st["panel_url"]}}, "primary")])
     head = f"<i>{e(note)}</i>\n\n" if note else ""
-    return Msg(head + f"🎮 <b>Office Minecraft</b>\nServer {code(SERVER)}\n"
-               "<i>Pick a screen, or type a command.</i>", buttons=rows)
+    return Msg(head + _title(st) + "<i>Pick a screen, or type a command.</i>", buttons=rows)
 
 
-def help_msg():
+def help_msg(st):
     return Msg(
-        "🎮 <b>Office Minecraft</b>\n"
-        f"Server {code(SERVER)}\n"
+        _title(st) +
         "\n"
         "<b>Server</b>\n"
         "/panel — the control panel: live charts, backups, worlds, logs\n"
@@ -339,7 +343,7 @@ def _update_msg(res):
         return Msg(
             f"⬆️ <b>Updated {e(old)} → {e(new)}</b>\n"
             f"Backup from before: {b}\n"
-            f"\nTell players to pick <b>{e(new)}</b> in TLauncher."
+            f"\nTell players to pick <b>{e(new)}</b> in their launcher."
         )
     if outcome == "no_version":
         return Msg("⚠️ <b>Can't update</b>\n.env has no <code>VERSION=</code> line, "

@@ -1,6 +1,6 @@
 import { Button, Placeholder, Spinner, Tabbar } from '@telegram-apps/telegram-ui'
 import { Archive, Gauge, Globe, ScrollText, Users } from 'lucide-react'
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { JobBar } from './components/JobBar'
 import { ApiError } from './lib/api'
 import { useServerState } from './lib/queries'
@@ -23,6 +23,7 @@ type Tab = (typeof TABS)[number]['id']
 export function App() {
   const [tab, setTab] = useState<Tab>('overview')
   const { data: state, error, isPending, refetch } = useServerState()
+  useEffect(() => { if (state?.name) document.title = state.name }, [state?.name])
 
   let page: ReactElement
   if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {

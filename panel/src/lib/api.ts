@@ -17,6 +17,8 @@ export type Job = {
 /** [unix time, cpu %, memory GiB, players online] */
 export type Sample = [number, number | null, number | null, number | null]
 export type ServerState = {
+  name: string
+  address: string | null
   status: ServerStatus
   version: string | null
   load: {

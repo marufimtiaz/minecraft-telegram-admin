@@ -1,5 +1,5 @@
 [Unit]
-Description=Office Minecraft Telegram bot
+Description=Minecraft Telegram admin bot
 After=network-online.target docker.service
 Wants=network-online.target
 

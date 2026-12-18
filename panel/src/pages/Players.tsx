@@ -17,7 +17,7 @@ export function Players({ state }: { state: ServerState }) {
   return (
     <List>
       {p.names.length === 0 ? (
-        <Placeholder header="Nobody's playing" description={`Up to ${p.max} people can play at once.`} />
+        <Placeholder header="Nobody's playing" description={state.address ? `Players join at ${state.address}. Up to ${p.max} at once.` : `Up to ${p.max} people can play at once.`} />
       ) : (
         <Section header={`Online now, ${p.online} of ${p.max}`} footer="Tap a player to kick them or reset their password.">
           {p.names.map((name) => (

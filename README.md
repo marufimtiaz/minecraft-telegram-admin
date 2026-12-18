@@ -1,33 +1,102 @@
 # minecraft-telegram-admin
 
-A Fabric Minecraft server in Docker, run from a private Telegram bot.
+Run a Minecraft server from a private Telegram bot: restarts, backups, world
+switching, safe version updates, player management and logs, plus a control panel
+that opens inside Telegram.
 
-- **Server:** `itzg/minecraft-server` with Fabric and server-side mods (Lithium, FerriteCore,
-  ScalableLux, Krypton, EasyAuth). The game version is pinned in `.env`.
-- **Bot:** a Python script using only the standard library, run by systemd. It answers one
-  Telegram account, sends game commands over RCON, and handles restart, backup, world
-  reset and version updates (with automatic rollback). Lists (status, backups, worlds,
-  players, logs) are Telegram rich messages: tables with buttons in each row and
-  collapsible logs, with a plain-text fallback. Slow actions show live progress. Times
-  appear in the reader's own timezone. Alerts and join/leave pings go to their own
-  topics in the bot chat (ids kept in `bot/topics.json`).
-- **Control panel:** a Telegram Mini App (`/panel`, or the button next to the message box)
-  with live status, a 24-hour player chart, CPU/memory, backups, worlds, logs and every
-  action. It's a React app in `panel/`; the bot serves its JSON API on
-  `172.17.0.1:8095`. `deploy/panel` runs Caddy, which serves the built app, proxies
-  `/api` to the bot, and gets a Let's Encrypt certificate for `panel.example.com` (the host's Traefik
-  passes that hostname through untouched). Only the owner's Telegram login is accepted.
-  The panel turns on when `/srv/minecraft/panel/url` exists.
-- **Weekly job:** a systemd timer. If the world changed, it backs up, deletes backups older
-  than 30 days. It also messages you when a newer Minecraft
-  version is supported by every mod.
+- **Server:** Fabric in Docker (`itzg/minecraft-server`). The game version is pinned
+  in `.env`; mods are installed from Modrinth.
+- **Bot:** Python standard library only, run by systemd. It answers one Telegram
+  account and ignores everyone else. It talks to the server over RCON.
+  - Lists (status, backups, worlds, players, logs) are tables with buttons in each row.
+  - Slow actions (restart, backup, restore, update) show live progress.
+  - Updates take a backup first and roll back automatically if the new version fails
+    to start.
+  - Alerts and join/leave pings go to their own topics in the bot chat.
+- **Control panel (optional):** a Telegram Mini App with live status, a 24-hour
+  player chart, CPU/memory/disk, backups, worlds, logs and every action. It's a React
+  app in `panel/`, served by Caddy with a Let's Encrypt certificate. Only the owner's
+  signed Telegram login is accepted.
+- **Weekly job:** every Sunday, backs up if the world changed, deletes backups older
+  than 30 days, and tells you when a newer Minecraft version is supported by all your
+  mods.
 
-Layout:
+## Requirements
 
-- `deploy/`: compose file and systemd units
-- `bot/mcbot/`: the bot
-- `panel/`: the control panel (see `panel/README.md`)
+A Linux host with Docker (Compose v2), systemd and Python 3.11+. Port 25565 open for
+players; 443 too if you want the panel.
+
+## Setup
+
+Everything lives in `/srv/minecraft`. For another path, change `WorkingDirectory` in
+the systemd units and add `Environment=MC_ROOT=/your/path`.
+
+1. **Server.**
+
+   ```sh
+   mkdir -p /srv/minecraft/{data,backups,archive,bot,secrets}
+   cp deploy/compose.yaml /srv/minecraft/
+   cp deploy/env.example /srv/minecraft/.env   # then edit it
+   ```
+
+   `.env` holds the version, server name, address, mod list and online/offline mode.
+   The comments in [`deploy/env.example`](deploy/env.example) explain each line.
+
+2. **Secrets.** Three files in `/srv/minecraft/secrets/`, readable by root only:
+
+   ```sh
+   cd /srv/minecraft/secrets
+   openssl rand -hex 16 > rcon_password
+   echo '123456:ABC…' > telegram_token   # from @BotFather
+   echo '987654321' > owner_id           # your Telegram user id (ask @userinfobot)
+   chmod 600 *
+   ```
+
+   Then start the server: `cd /srv/minecraft && docker compose up -d`.
+
+3. **Bot.**
+
+   ```sh
+   cp -r bot/mcbot /srv/minecraft/bot/
+   cp deploy/mcbot*.service deploy/mcbot-weekly.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now mcbot mcbot-weekly.timer
+   ```
+
+   Message your bot `/start`.
+
+4. **Panel (optional).** You need a domain pointing at the host. Without one, an
+   [sslip.io](https://sslip.io) name works: `1-2-3-4.sslip.io` resolves to `1.2.3.4`.
+
+   ```sh
+   # in /srv/minecraft/.env
+   PANEL_DOMAIN=panel.example.com
+
+   # on your machine: build the app (needs Node and pnpm)
+   cd panel && pnpm install && pnpm build
+
+   # on the host
+   mkdir -p /srv/minecraft/panel
+   cp deploy/panel/{compose.yaml,Caddyfile} /srv/minecraft/panel/
+   cp -r panel/dist /srv/minecraft/panel/site
+   cd /srv/minecraft/panel && docker compose --env-file ../.env up -d
+   systemctl restart mcbot
+   ```
+
+   The bot adds a **Panel** button next to the message box. If another reverse proxy
+   (Traefik) already owns port 443, copy `deploy/panel/compose.traefik.yaml` to
+   `compose.override.yaml` next to the panel's `compose.yaml`.
+
+## Updating
+
+Copy `bot/mcbot` to `/srv/minecraft/bot/` and `systemctl restart mcbot`. For the panel,
+rebuild and replace `/srv/minecraft/panel/site`.
+
+## Layout
+
+- `bot/mcbot/`: the bot (`main.py` commands and wiring, `ops.py` server operations,
+  `format.py` messages, `web.py` the panel's API)
 - `bot/tests/`: unit tests (`cd bot && python3 -m unittest discover -s tests`)
-- `docs/`: design and implementation plan
-
-Host layout: `/srv/minecraft/{compose.yaml,.env,data,backups,archive,bot,secrets}`.
+- `panel/`: the control panel (see [`panel/README.md`](panel/README.md))
+- `deploy/`: compose files, systemd units, `.env` template, panel's Caddy setup
+- On the host: `/srv/minecraft/{compose.yaml,.env,data,backups,archive,bot,secrets,panel}`

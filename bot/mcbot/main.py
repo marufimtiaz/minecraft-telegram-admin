@@ -13,7 +13,7 @@ from . import format as fmt
 from .ops import BusyError, Ops
 from .rcon import rcon_command
 from .telegram import Telegram
-from .versions import UpgradeCheckError, find_upgrade, read_version
+from .versions import DEFAULT_MODS, UpgradeCheckError, find_upgrade, parse_mods, read_env, read_version
 
 CONFIRM_WINDOW = 60
 SLOW = {"/update", "/confirm", "/backup"}
@@ -41,9 +41,9 @@ def notify_enabled(st):
 
 def _command(ops, cmd, args, st, now):
     if cmd == "/start":
-        return fmt.home_msg(st.get("panel_url"))
+        return fmt.home_msg(st)
     if cmd == "/help":
-        return fmt.help_msg()
+        return fmt.help_msg(st)
     if cmd == "/status":
         return fmt.status_msg(ops.status(), _version(st), ops.load())
     if cmd == "/players":
@@ -139,9 +139,9 @@ def _callback(data, st, ops, now, sent_at):
     if confirmed and now - sent_at > CONFIRM_WINDOW:
         return fmt.expired_msg(BACK.get(action, "home"))
     if data in ("x", "home"):
-        return fmt.home_msg(st.get("panel_url"), "Cancelled." if data == "x" else None)
+        return fmt.home_msg(st, "Cancelled." if data == "x" else None)
     if data == "hp":
-        return fmt.help_msg()
+        return fmt.help_msg(st)
     if action == "lg":
         n = int(arg) if arg in {str(k) for k in fmt.LOG_SIZES} else 30
         return fmt.logs_msg(n, ops.logs(n))
@@ -287,6 +287,18 @@ def _setup(wait_for_lock=False):
     return root, ops, tg, owner
 
 
+def _settings(root):
+    """What .env says about this server (see deploy/env.example), as bot state."""
+    env = read_env(root / ".env")
+    domain = env.get("PANEL_DOMAIN")
+    return {
+        "name": env.get("SERVER_NAME") or None,
+        "address": env.get("SERVER_ADDRESS") or None,
+        "panel_url": f"https://{domain}/" if domain else None,
+        "find": functools.partial(find_upgrade, mods=parse_mods(env.get("MODS") or DEFAULT_MODS)),
+    }
+
+
 class Progress:
     """Live "what's happening now" display for a slow action.
 
@@ -426,11 +438,10 @@ def process_update(upd, state, ops, send, save_offset, edit=None, answer=None, d
 PANEL_ADDR = ("172.17.0.1", 8095)  # docker0: reachable by the Caddy container, not the internet
 
 
-def _start_panel(root, ops, state, tg, owner):
-    """Start the Mini App backend if panel/url exists. Returns the chart sampler, or None."""
-    try:
-        url = (root / "panel" / "url").read_text().strip()
-    except OSError:
+def _start_panel(ops, state, tg, owner):
+    """Start the Mini App backend if PANEL_DOMAIN is set. Returns the chart sampler, or None."""
+    url = state.get("panel_url")
+    if not url:
         return None
     from . import web  # imported here: web imports this module
     history = web.History()
@@ -438,8 +449,8 @@ def _start_panel(root, ops, state, tg, owner):
         web.serve(web.Panel(ops, state, tg.token, owner, history), *PANEL_ADDR)
     except OSError as exc:
         print(f"panel: couldn't listen on {PANEL_ADDR}: {exc}", file=sys.stderr, flush=True)
+        state["panel_url"] = None
         return None
-    state["panel_url"] = url
     try:
         tg.set_menu_button(owner, "Panel", url)
     except Exception as exc:
@@ -449,7 +460,8 @@ def _start_panel(root, ops, state, tg, owner):
 
 def serve():
     root, ops, tg, owner = _setup()
-    state = {"owner_id": owner, "env": root / ".env", "notify_file": root / "bot" / "notify"}
+    state = {"owner_id": owner, "env": root / ".env", "notify_file": root / "bot" / "notify",
+             **_settings(root)}
     try:
         state["bot_username"] = tg.username()
         tg.set_commands(fmt.MENU)
@@ -457,7 +469,7 @@ def serve():
         print(f"startup: couldn't reach Telegram: {exc}", file=sys.stderr, flush=True)
     topics = ensure_topics(lambda name, color: tg.create_topic(owner, name, color),
                            root / "bot" / "topics.json")
-    sample = _start_panel(root, ops, state, tg, owner)
+    sample = _start_panel(ops, state, tg, owner)
     threading.Thread(target=_monitor_loop,
                      args=(ops, state,
                            lambda m: tg.send(owner, m, thread=topics.get("alerts")),
@@ -488,7 +500,8 @@ def run_weekly():
     topics = ensure_topics(lambda name, color: tg.create_topic(owner, name, color),
                            root / "bot" / "topics.json")
     weekly(ops, read_version(root / ".env"),
-           lambda msg: tg.send(owner, msg, thread=topics.get("alerts")))
+           lambda msg: tg.send(owner, msg, thread=topics.get("alerts")),
+           find=_settings(root)["find"])
 
 
 def main(argv=None):

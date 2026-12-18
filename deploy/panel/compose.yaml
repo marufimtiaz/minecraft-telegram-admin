@@ -1,27 +1,21 @@
-# HTTPS front for the control panel (a Telegram Mini App).
-# The host's Traefik (another project) owns ports 80/443; these labels make it
-# pass TLS for our hostname straight through, so Caddy gets its own
-# Let's Encrypt certificate (TLS-ALPN challenge). Caddy serves the built panel
-# from ./site and proxies /api to the bot on the docker0 address 172.17.0.1:8095.
+# HTTPS front for the control panel (a Telegram Mini App). Caddy gets a Let's Encrypt
+# certificate for PANEL_DOMAIN, serves the built panel from ./site and proxies /api to
+# the bot, which listens on the docker0 address 172.17.0.1:8095.
+#
+# Run from this directory:  docker compose --env-file ../.env up -d
+# Another reverse proxy already on 443? See compose.traefik.yaml.
 services:
   caddy:
     image: caddy:2-alpine
     container_name: mc-panel
     restart: unless-stopped
-    networks: [web]
+    ports: ["443:443"]
     extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      PANEL_DOMAIN: ${PANEL_DOMAIN:?set PANEL_DOMAIN in ../.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./site:/srv/site:ro
       - caddy_data:/data
-    labels:
-      traefik.enable: "true"
-      traefik.tcp.routers.mcpanel.rule: "HostSNI(`panel.example.com`)"
-      traefik.tcp.routers.mcpanel.entrypoints: websecure
-      traefik.tcp.routers.mcpanel.tls.passthrough: "true"
-      traefik.tcp.services.mcpanel.loadbalancer.server.port: "443"
-networks:
-  web:
-    external: true
 volumes:
   caddy_data:

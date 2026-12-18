@@ -1,3 +1,4 @@
+# The Minecraft server. Settings come from .env next to this file (see env.example).
 services:
   mc:
     image: itzg/minecraft-server:java25
@@ -18,13 +19,13 @@ services:
       TYPE: FABRIC
       VERSION: ${VERSION}
       MEMORY: 3G
-      ONLINE_MODE: "FALSE"
-      ENFORCE_SECURE_PROFILE: "FALSE"
+      ONLINE_MODE: ${ONLINE_MODE:-TRUE}
+      ENFORCE_SECURE_PROFILE: ${ONLINE_MODE:-TRUE}  # offline mode needs this off too
       ENABLE_RCON: "true"
       RCON_PASSWORD_FILE: /run/secrets/rcon_password
-      MODRINTH_PROJECTS: fabric-api,lithium,ferrite-core,scalablelux:alpha,krypton,easyauth
+      MODRINTH_PROJECTS: ${MODS:-fabric-api}
       MODRINTH_DOWNLOAD_DEPENDENCIES: required
-      TZ: Europe/Berlin
-      MAX_PLAYERS: 20
+      TZ: ${TZ:-UTC}
+      MAX_PLAYERS: ${MAX_PLAYERS:-20}
       VIEW_DISTANCE: 10
-      MOTD: Office Minecraft
+      MOTD: ${SERVER_NAME:-Minecraft server}

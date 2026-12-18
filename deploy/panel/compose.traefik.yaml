@@ -1,0 +1,17 @@
+# For hosts where Traefik already owns port 443: copy this to compose.override.yaml.
+# Traefik passes TLS for PANEL_DOMAIN straight through to Caddy, which keeps getting
+# its own certificate. Assumes Traefik's docker network is "web" and its TLS
+# entrypoint is "websecure".
+services:
+  caddy:
+    ports: !reset []
+    networks: [web]
+    labels:
+      traefik.enable: "true"
+      traefik.tcp.routers.mcpanel.rule: "HostSNI(`${PANEL_DOMAIN}`)"
+      traefik.tcp.routers.mcpanel.entrypoints: websecure
+      traefik.tcp.routers.mcpanel.tls.passthrough: "true"
+      traefik.tcp.services.mcpanel.loadbalancer.server.port: "443"
+networks:
+  web:
+    external: true

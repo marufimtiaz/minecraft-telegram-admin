@@ -4,7 +4,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
-from mcbot.versions import UpgradeCheckError, find_upgrade, read_version, write_version
+from mcbot.versions import UpgradeCheckError, find_upgrade, parse_mods, read_version, write_version
 
 MANIFEST = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
 
@@ -31,25 +31,26 @@ def fake_fetch(supported, mojang):
     return fetch
 
 
-ALL = ["fabric-api", "lithium", "ferrite-core", "scalablelux", "krypton", "easyauth"]
+MODS = parse_mods("fabric-api,lithium,ferrite-core,scalablelux:alpha,krypton,easyauth")
+ALL = [slug for slug, _ in MODS]
 MOJANG = manifest(("26.5-rc-1", "snapshot"), ("26.4.1", "release"), ("26.4", "release"), ("26.3", "release"))
 
 
 class VersionsTest(unittest.TestCase):
     def test_upgrade_found_when_all_mods_support_it(self):
         sup = {m: {"26.4.1": "release"} for m in ALL}
-        self.assertEqual(find_upgrade("26.4", fake_fetch(sup, MOJANG)), "26.4.1")
+        self.assertEqual(find_upgrade("26.4", fake_fetch(sup, MOJANG), mods=MODS), "26.4.1")
 
     def test_no_upgrade_when_one_mod_missing(self):
         sup = {m: {"26.4.1": "release"} for m in ALL if m != "krypton"}
-        self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG)))
+        self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG), mods=MODS))
 
     def test_alpha_only_counts_for_allowed_mods(self):
         sup = {m: {"26.4.1": "release"} for m in ALL}
         sup["scalablelux"] = {"26.4.1": "alpha"}
-        self.assertEqual(find_upgrade("26.4", fake_fetch(sup, MOJANG)), "26.4.1")
+        self.assertEqual(find_upgrade("26.4", fake_fetch(sup, MOJANG), mods=MODS), "26.4.1")
         sup["lithium"] = {"26.4.1": "alpha"}
-        self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG)))
+        self.assertIsNone(find_upgrade("26.4", fake_fetch(sup, MOJANG), mods=MODS))
 
     def test_network_error_raises_check_error(self):
         def boom(url):
