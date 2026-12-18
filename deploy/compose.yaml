@@ -11,6 +11,7 @@ services:
     ports:
       - "25565:25565"
       - "127.0.0.1:25575:25575"
+      - "172.17.0.1:8100:8100"  # BlueMap's web map, for the panel's /map/ (docker0 only)
     volumes:
       - ./data:/data
       - ./secrets/rcon_password:/run/secrets/rcon_password:ro

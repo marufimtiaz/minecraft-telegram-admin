@@ -77,6 +77,10 @@ class Ops:
     def world(self):
         return self.root / "data" / "world"
 
+    def _forget_map(self):
+        """Drop BlueMap's tiles of the old world; it renders the new one from scratch."""
+        shutil.rmtree(self.root / "data" / "bluemap" / "web" / "maps", ignore_errors=True)
+
     def compose(self, *args):
         step = {"stop": "Stopping the server", "up": "Starting the server",
                 "restart": "Restarting the server"}.get(args[0] if args else "")
@@ -274,6 +278,7 @@ class Ops:
                     shutil.move(str(archived), str(self.world))
                 self.compose("up", "-d")
                 raise
+            self._forget_map()
             since = self._since()
             self.compose("up", "-d")
             return {"backup": backup, "archived": archived, "running": self.wait_ready(since)}
@@ -333,6 +338,7 @@ class Ops:
                     shutil.move(str(archived), str(self.world))
                 self.compose("up", "-d")
                 raise
+            self._forget_map()
             since = self._since()
             self.compose("up", "-d")
             return {"switched_to": name, "archived": archived, "running": self.wait_ready(since)}
@@ -375,6 +381,7 @@ class Ops:
             dest = self.root / "archive" / f"world-{self._stamp()}"
             if self.world.exists():
                 shutil.move(str(self.world), str(dest))
+            self._forget_map()
             self.compose("up", "-d")
             return dest
 

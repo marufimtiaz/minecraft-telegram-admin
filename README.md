@@ -15,7 +15,8 @@ that opens inside Telegram.
     to start.
   - Alerts and join/leave pings go to their own topics in the bot chat.
 - **Control panel (optional):** a Telegram Mini App with live status, a 24-hour
-  player chart, CPU/memory/disk, backups, worlds, logs and every action. It's a React
+  player chart, CPU/memory/disk, backups, worlds, logs, a recipe book (brewing
+  included), an optional live world map and every action. It's a React
   app in `panel/`, served by Caddy with a Let's Encrypt certificate. Only the owner's
   signed Telegram login is accepted.
 - **Weekly job:** every Sunday, backs up if the world changed, deletes backups older
@@ -87,6 +88,13 @@ the systemd units and add `Environment=MC_ROOT=/your/path`.
    The bot adds a **Panel** button next to the message box. If another reverse proxy
    (Traefik) already owns port 443, copy `deploy/panel/compose.traefik.yaml` to
    `compose.override.yaml` next to the panel's `compose.yaml`.
+
+5. **World map (optional).** Add `bluemap` to `MODS`, run `python3 -m mcbot pin` in
+   `/srv/minecraft/bot`, and `docker compose up -d` in `/srv/minecraft`. On first start
+   BlueMap writes `data/config/bluemap/core.conf`: set `accept-download: true` there
+   (it downloads the game's textures from Mojang) and run `bluemap reload` from the
+   console. The panel's **World › Map** shows it. Anyone who knows the panel's address
+   can open `/map/`, player positions included; BlueMap's `plugin.conf` can hide them.
 
 ## Updating
 

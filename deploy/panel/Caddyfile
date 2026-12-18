@@ -10,6 +10,11 @@
 	handle /api/* {
 		reverse_proxy host.docker.internal:8095
 	}
+	# the live world map, if the BlueMap mod is installed
+	redir /map /map/
+	handle_path /map/* {
+		reverse_proxy host.docker.internal:8100
+	}
 	handle {
 		root * /srv/site
 		# hashed assets never change; index.html must always be fresh

@@ -8,7 +8,7 @@ import { Console, type ConsoleView } from './pages/Console'
 import { Overview } from './pages/Overview'
 import { Players } from './pages/Players'
 import { Recipes } from './pages/Recipes'
-import { World } from './pages/World'
+import { World, type WorldView } from './pages/World'
 import { Button, Empty, ICONS, Loader } from './ui'
 
 const TABS = [
@@ -23,6 +23,7 @@ type Tab = (typeof TABS)[number]['id']
 export function App() {
   const [tab, setTab] = useState<Tab>('overview')
   const [consoleView, setConsoleView] = useState<ConsoleView>('commands')
+  const [worldView, setWorldView] = useState<WorldView>('map')
   const main = useRef<HTMLElement>(null)
   const { data: state, error, isPending, refetch } = useServerState()
   useEffect(() => { if (state?.name) document.title = state.name }, [state?.name])
@@ -46,7 +47,7 @@ export function App() {
     page = {
       overview: <Overview state={state} />,
       players: <Players state={state} />,
-      world: <World state={state} />,
+      world: <World state={state} view={worldView} onView={setWorldView} />,
       recipes: <Recipes names={state.status.players?.names ?? []} />,
       console: <Console names={state.status.players?.names ?? []} view={consoleView} onView={setConsoleView} />,
     }[tab]
@@ -54,7 +55,7 @@ export function App() {
 
   return (
     <div className="app">
-      <main ref={main} className={tab === 'console' && consoleView === 'log' ? 'page fill' : 'page'}>{page}</main>
+      <main ref={main} className={(tab === 'console' && consoleView === 'log') || (tab === 'world' && worldView === 'map') ? 'page fill' : 'page'}>{page}</main>
       <JobBar />
       <Hotbar tabs={TABS} value={tab}
         onChange={(id) => { select(); setTab(id); main.current?.scrollTo(0, 0) }} />
